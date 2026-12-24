@@ -6,6 +6,7 @@
 //
 // See https://mozilla.org/MPL/2.0 for license information
 // -----------------------------------------------------------------------------
+/// @file
 
 #pragma once
 
@@ -17,12 +18,14 @@ namespace vamiga {
 // Enumerations
 //
 
+/// Class of an emulator component.
 enum class Class : long
 {
     Generic,
     
     // Internal components
     Agnus,
+    AgnusDebugger,
     Amiga,
     AudioFilter,
     Blitter,
@@ -34,20 +37,28 @@ enum class Class : long
     Denise,
     DeniseDebugger,
     DiskController,
-    DmaDebugger,
+    Emulator,
+    FatGary,
+    Gayle,
+    XRay,
     HdController,
     Host,
+    IDEController,
     LogicAnalyzer,
     Memory,
     MemoryDebugger,
+    Motherboard,
     OSDebugger,
     Paula,
     PixelEngine,
+    Ramsey,
     Recorder,
     RegressionTester,
+    RemoteManager,
     RetroShell,
     Sequencer,
     StateMachine,
+    SuperDMAC,
     RTC,
     TOD,
     UART,
@@ -57,6 +68,7 @@ enum class Class : long
     // Ports
     AudioPort,
     ControlPort,
+    MidiManager,
     SerialPort,
     VideoPort,
     SampleRateDetector,

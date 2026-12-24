@@ -223,3 +223,12 @@ later (not built yet). Key layout notes worth remembering when that work starts:
       tool's WebGL limitation, not by the build — see "Verified working" above for why this
       isn't treated as a real gap). Worth a quick check in a real desktop browser before
       calling this fully done.
+
+## Upgrading to a newer upstream (done for vAmiga 6, December 2026)
+
+`index.html` is `shell.html` plus our additions: the `toolbar.css` link, and the
+`vAmiga.js` and `amiga-toolbar.js` script tags where `{{{ SCRIPT }}}` was, with `?v=`
+bumped on changed files. After merging upstream, regenerate it that way, then copy
+`index.html`, the built `vAmiga.js`/`.wasm`/`sw.js`, `js/`, `css/` and new `img/` files
+to `site/amiga`. Model keys (`data-model`) can be renamed upstream; check `MODELS` in
+`amiga-toolbar.js`.

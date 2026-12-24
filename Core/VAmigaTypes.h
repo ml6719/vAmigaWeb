@@ -14,10 +14,10 @@
 #include "Infrastructure/EmulatorTypes.h"
 #include "Infrastructure/Constants.h"
 #include "Infrastructure/CmdQueueTypes.h"
+#include "Infrastructure/CoreObjectTypes.h"
 #include "Infrastructure/CoreComponentTypes.h"
-#include "Infrastructure/DumpableTypes.h"
-#include "Infrastructure/ErrorTypes.h"
 #include "Infrastructure/GuardListTypes.h"
+#include "Infrastructure/HostTypes.h"
 #include "Infrastructure/MsgQueueTypes.h"
 
 // Components
@@ -27,6 +27,9 @@
 #include "Components/CPU/CPUTypes.h"
 #include "Components/Denise/DeniseTypes.h"
 #include "Components/Memory/MemoryTypes.h"
+#include "Components/Motherboard/MotherboardTypes.h"
+#include "Components/Motherboard/Ramsey/RamseyTypes.h"
+#include "Components/Motherboard/SuperDMAC/SuperDMACTypes.h"
 #include "Components/Paula/PaulaTypes.h"
 #include "Components/RTC/RTCTypes.h"
 #include "Components/Zorro/HdControllerTypes.h"
@@ -47,12 +50,12 @@
 #include "Peripherals/Monitor/MonitorTypes.h"
 
 // Media
-#include "Media/MediaFileTypes.h"
-#include "FileSystems/FSTypes.h"
+#include "Media/Rom/RomFileTypes.h"
+#include "rvlib/FileSystems/Amiga/FSTypes.h"
+#include "rvlib/Images/ImageTypes.h"
 
 // Miscellaneous
 #include "Misc/LogicAnalyzer/LogicAnalyzerTypes.h"
-#include "Misc/Recorder/RecorderTypes.h"
 #include "Misc/RemoteServers/RemoteManagerTypes.h"
 #include "Misc/RemoteServers/RemoteServerTypes.h"
 #include "Misc/RetroShell/RetroShellTypes.h"

@@ -7,7 +7,7 @@
 // See https://mozilla.org/MPL/2.0 for license information
 // -----------------------------------------------------------------------------
 
-#include "config.h"
+#include "vaconfig.h"
 #include "SubComponent.h"
 #include "Emulator.h"
 
@@ -28,7 +28,7 @@ cpu(ref.cpu),
 denise(ref.denise),
 diagBoard(ref.diagBoard),
 diskController(ref.paula.diskController),
-dmaDebugger(ref.agnus.dmaDebugger),
+xray(ref.agnus.xray),
 df0(ref.df0),
 df1(ref.df1),
 df2(ref.df2),
@@ -46,17 +46,26 @@ keyboard(ref.keyboard),
 logicAnalyzer(ref.logicAnalyzer),
 mem(ref.mem),
 monitor(ref.monitor),
+motherboard(ref.motherboard),
 msgQueue(ref.msgQueue),
 osDebugger(ref.osDebugger),
 paula(ref.paula),
 pixelEngine(ref.denise.pixelEngine),
 ramExpansion(ref.ramExpansion),
+ramsey(ref.motherboard.ramsey),
 remoteManager(ref.remoteManager),
 retroShell(ref.retroShell),
+rshShell(ref.rshShell),
+rpcShell(ref.rpcShell),
 rtc(ref.rtc),
 serialPort(ref.serialPort),
+fatGary(ref.motherboard.fatGary),
+gayle(ref.motherboard.gayle),
+sdmac(ref.motherboard.sdmac),
+ide(ref.motherboard.ide),
 uart(ref.paula.uart),
 videoPort(ref.videoPort),
+z3RamExpansion(ref.z3RamExpansion),
 zorro(ref.zorro)
 {
 };
@@ -69,10 +78,10 @@ SubComponent::isRunAheadInstance() const
     return amiga.isRunAheadInstance();
 }
 
-void
-SubComponent::prefix(isize level, const char *component, isize line) const
+string
+SubComponent::prefix(long level, const std::source_location &loc) const
 {
-    amiga.prefix(level, component, line);
+    return amiga.prefix(level, loc);
 }
 
 }

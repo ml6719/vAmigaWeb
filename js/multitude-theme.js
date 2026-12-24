@@ -5,7 +5,6 @@
  */
 function mx_fit_screen(canvas, ratio, reservedRight) {
     const wide = window.matchMedia('(min-width: 700px)').matches;
-    ratio /= window.TPP ?? (typeof TPP === "number" ? TPP : 1); // vAmiga counts TPP texels per pixel across
     const bezel = wide ? 32 : 16;
     const keys = document.getElementById('virtual_keyboard');
     const keysHeight = keys && getComputedStyle(keys).display !== 'none' ? keys.offsetHeight : 0;

@@ -13,12 +13,14 @@
 #include "SubComponent.h"
 #include "CmdQueue.h"
 #include "GuardList.h"
-#include "RingBuffer.h"
 #include "Moira.h"
+#include "MediaError.h"
+#include "utl/storage.h"
+#include "utl/wrappers.h"
 
 namespace vamiga {
 
-class CPU : public moira::Moira, public Inspectable<CPUInfo>
+class CPU : public moira::Moira
 {
     friend class Moira;
 
@@ -32,23 +34,32 @@ class CPU : public moira::Moira, public Inspectable<CPUInfo>
 
     Options options = {
 
+        // CPU
         Opt::CPU_REVISION,
+        Opt::CPU_COPROCESSOR,
         Opt::CPU_DASM_REVISION,
         Opt::CPU_DASM_SYNTAX,
         Opt::CPU_DASM_NUMBERS,
         Opt::CPU_OVERCLOCKING,
-        Opt::CPU_RESET_VAL
+        Opt::CPU_RESET_VAL,
+        Opt::CPU_START_DELAY,        
     };
 
     // The current configuration
     CPUConfig config = {};
 
+    // The frame tracer's locking bit to turn instruction logging on and off
+    static constexpr isize TRACE_SOURCE = 6;
+
 public:
-    
+
+    // The current state
+    utl::Backed<CPUInfo> info;
+
     // Breakpoints, Watchpoints, Catchpoints
-    GuardList breakpoints = GuardList(amiga, debugger.breakpoints);
-    GuardList watchpoints = GuardList(amiga, debugger.watchpoints);
-    GuardList catchpoints = GuardList(amiga, debugger.catchpoints);
+    GuardList breakpoints = GuardList(amiga, debugger.breakpoints, GuardType::BREAKPOINT);
+    GuardList watchpoints = GuardList(amiga, debugger.watchpoints, GuardType::WATCHPOINT);
+    GuardList catchpoints = GuardList(amiga, debugger.catchpoints, GuardType::CATCHPOINT);
 
     // Sub-cycle counter (overclocking)
     i64 debt;
@@ -69,59 +80,10 @@ public:
 
         CLONE(debt)
         CLONE(slowCycles)
-
-        // CLONE(instrStyle)
-        // CLONE(dataStyle)
-        CLONE(clock)
-        CLONE(reg.pc)
-        CLONE(reg.pc0)
-        CLONE(reg.sr.t1)
-        CLONE(reg.sr.t0)
-        CLONE(reg.sr.s)
-        CLONE(reg.sr.m)
-        CLONE(reg.sr.x)
-        CLONE(reg.sr.n)
-        CLONE(reg.sr.z)
-        CLONE(reg.sr.v)
-        CLONE(reg.sr.c)
-        CLONE(reg.sr.ipl)
-        CLONE_ARRAY(reg.r)
-        CLONE(reg.usp)
-        CLONE(reg.isp)
-        CLONE(reg.msp)
-        CLONE(reg.ipl)
-        CLONE(reg.vbr)
-        CLONE(reg.sfc)
-        CLONE(reg.dfc)
-        CLONE(reg.cacr)
-        CLONE(reg.caar)
-
-        CLONE(queue.irc)
-        CLONE(queue.ird)
-
-        CLONE(irqMode)
-        CLONE(ipl)
-        CLONE(fcl)
-        CLONE(fcSource)
-        CLONE(exception)
-        CLONE(cp)
-        CLONE(cpAccum)
-        CLONE(cpStall)
-        CLONE(loopModeDelay)
-        CLONE(readBuffer)
-        CLONE(writeBuffer)
-        CLONE(flags)
-
         CLONE(config)
 
-        if (cpuModel != other.cpuModel) {
-
-            setModel((moira::Model)other.config.revision,
-                     (moira::Model)other.config.dasmRevision);
-        }
-
-        // The instruction cache is not cloned. Drop stale lines.
-        flushInstructionCache();
+        // Configuration and state of the Moira core
+        copyState(other);
 
         return *this;
     }
@@ -138,60 +100,36 @@ private:
     {
         if (isSoftResetter(worker)) return;
 
+        // Items from CPU class
         worker
 
-        // Items from CPU class
         << debt
-        << slowCycles
+        << slowCycles;
 
-        // Items from Moira class
-        << clock
-        << reg.pc
-        << reg.pc0
-        << reg.sr.t1
-        << reg.sr.t0
-        << reg.sr.s
-        << reg.sr.m
-        << reg.sr.x
-        << reg.sr.n
-        << reg.sr.z
-        << reg.sr.v
-        << reg.sr.c
-        << reg.sr.ipl
-        << reg.r
-        << reg.usp
-        << reg.isp
-        << reg.msp
-        << reg.ipl
-        << reg.vbr
-        << reg.sfc
-        << reg.dfc
-        << reg.cacr
-        << reg.caar
-
-        << queue.irc
-        << queue.ird
-
-        << irqMode
-        << ipl
-        << fcl
-        << fcSource
-        << exception
-        << cp
-        << loopModeDelay
-        << readBuffer
-        << writeBuffer
-        << flags;
-
-        if (isResetter(worker)) return;
+        // Restore the power-up state of the Moira core. This has to happen here and
+        // not in _didReset(), because other components (e.g., Paula) expect a clean
+        // CPU state (e.g., IPL == 0) in their own _didReset() functions.
+        if (isResetter(worker)) { Moira::clearState(); return; }
 
         worker
 
         // Persistent items
         << config.revision
+        << config.copro
         << config.dasmRevision
         << config.overclocking
-        << config.regResetVal;
+        << config.regResetVal
+        << config.startDelay;
+
+        // Configuration and state of the Moira core
+        try {
+
+            Moira::serialize(worker);
+
+        } catch (const moira::SnapshotError &) {
+
+            throw MediaError(MediaError::SNAP_CORRUPTED);
+        }
 
     } SERIALIZERS(serialize);
 
@@ -223,13 +161,14 @@ public:
     const Descriptions &getDescriptions() const override { return descriptions; }
     
 
+
     //
-    // Methods from Inspectable
+    // Analyzing
     //
 
 public:
 
-    void cacheInfo(CPUInfo &result) const override;
+    CPUInfo cacheInfo() const;
 
 
     //
@@ -265,25 +204,39 @@ public:
 
 
     //
+    // Frame boundaries
+    //
+
+public:
+
+    // Called by Agnus at the end of each frame
+    void eofHandler();
+
+
+    //
     // Running the disassembler
     //
     
-    // Disassembles a recorded instruction from the log buffer
-    const char *disassembleRecordedInstr(isize i, isize *len) const;
-    const char *disassembleRecordedWords(isize i, isize len) const;
-    const char *disassembleRecordedFlags(isize i) const;
-    const char *disassembleRecordedPC(isize i) const;
+    /* Disassembles an instruction according to a format string. The
+     * following directives are supported:
+     *
+     *   %p  Instruction address
+     *   %b  Instruction words
+     *   %i  Instruction
+     *   %f  Status register flags
+     *   %Nd Data register DN (N = 0 ... 7)
+     *   %Na Address register AN (N = 0 ... 7)
+     *
+     * A number in front of %p, %b, %i, or %f pads the output with spaces to
+     * the given width. The register directives print the registers of the
+     * CPU state the instruction has been recorded in (or the current CPU state
+     * if the instruction is not taken from the log buffer). Throws CoreError
+     * (OPT_INV_ARG) if the format string is invalid. If 'len' is given, it
+     * receives the length of the instruction in bytes.
+     */
+    string disass(const string &fmt, u32 addr, isize *len = nullptr) const;
+    string disassRecorded(const string &fmt, isize nr, isize *len = nullptr) const;
 
-    // Disassembles the instruction at the specified address
-    const char *disassembleWord(u16 value) const;
-    const char *disassembleAddr(u32 addr) const;
-    const char *disassembleInstr(u32 addr, isize *len) const;
-    const char *disassembleWords(u32 addr, isize len) const;
-
-    // Disassembles the currently executed instruction
-    const char *disassembleInstr(isize *len) const;
-    const char *disassembleWords(isize len) const;
-    const char *disassemblePC() const;
 
     // Dumps a portion of the log buffer
     void dumpLogBuffer(std::ostream &os, isize count) const;
@@ -311,15 +264,6 @@ public:
     void willExecute(moira::M68kException exc, u16 vector);
     void didExecute(moira::M68kException exc, u16 vector);
 
-
-    //
-    // Processing commands
-    //
-
-public:
-
-    // Processes a command from the command queue
-    void processCommand(const Command &cmd);
 };
 
 }

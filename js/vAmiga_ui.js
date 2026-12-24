@@ -23,6 +23,61 @@ let patch_kickemu_rom=null;
 
 const agnus_revs=['OCS_OLD','OCS','ECS_1MB','ECS_2MB','AGA'];
 const denise_revs=['OCS','ECS','AGA'];
+const cia_revs=['MOS_8520_DIP','MOS_8520_PLCC'];
+const motherboard_names=['A500','A500P','A600','A1000','A2000A','A2000B','A1200','A3000','A4000'];
+const blitter_accuracy_labels = {
+    '0': 'fast (no bus timing)',
+    '1': 'fast (with bus timing)',
+    '2': 'cycle-accurate'
+};
+
+function blitter_accuracy_text(value) {
+    return blitter_accuracy_labels[String(value)] ?? String(value);
+}
+
+function blitter_accuracy_value(text) {
+    for (const [value, label] of Object.entries(blitter_accuracy_labels)) {
+        if (label === text) return value;
+    }
+    return String(text);
+}
+
+function update_blitter_accuracy_button(value, cause='') {
+    const numericValue = String(value);
+    $(`#button_OPT_BLITTER_ACCURACY`).text(
+        `blitter accuracy=${blitter_accuracy_text(numericValue)} ${cause}`.trim()
+    );
+    $(`#choose_OPT_BLITTER_ACCURACY a`).removeClass('active');
+    $(`#choose_OPT_BLITTER_ACCURACY a[data-choice="${numericValue}"]`).addClass('active');
+}
+
+const floppy_drive_speed_labels = {
+    '-1': 'turbo (maximum speed)',
+    '1': 'original amiga speed',
+    '2': '2× original speed',
+    '4': '4× original speed',
+    '8': '8× original speed'
+};
+
+function floppy_drive_speed_text(value) {
+    return floppy_drive_speed_labels[String(value)] ?? String(value);
+}
+
+function floppy_drive_speed_value(text) {
+    for (const [value, label] of Object.entries(floppy_drive_speed_labels)) {
+        if (label === text) return value;
+    }
+    return String(text);
+}
+
+function update_floppy_drive_speed_button(value, cause='') {
+    const numericValue = String(value);
+    $(`#button_OPT_DRIVE_SPEED`).text(
+        `floppy drive speed=${floppy_drive_speed_text(numericValue)} ${cause}`.trim()
+    );
+    $(`#choose_OPT_DRIVE_SPEED a`).removeClass('active');
+    $(`#choose_OPT_DRIVE_SPEED a[data-choice="${numericValue}"]`).addClass('active');
+}
 
 let startup_script_executed=false;
 // `running` holds the run state the user selected via the run/pause button,
@@ -34,6 +89,7 @@ let ui_suspend_depth=0;
 let on_ready_to_run=()=>{};
 let on_hdr_step=(drive_number, cylinder)=>{};
 let on_power_led_dim=()=>{};
+let settings_value_causes={};
 let df_mount_list=[];//to auto mount disks from zip e.g. ["Batman_Rises_disk1.adf","Batman_Rises_disk2.adf"];
 let hd_mount_list=[];
 
@@ -150,21 +206,29 @@ const load_script= (url) => {
 
 imported_hd_path = '/imported_hd';
 exported_hd_path = '/exported_hd';
+function fs_exists(path) {
+    try {
+        FS.stat(path);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+const mounted_folders = new Set();
 async function mount_folder(folder_path) {
-    return new Promise((resolve, reject) => {
-        try{
-            FS.mkdir(folder_path) 
-        } catch(e) {console.log(e)}
-        try{
-            FS.mount(IDBFS, {}, folder_path);
-        } catch(e) {console.log(e)}
+    if (!fs_exists(folder_path)) {
+        FS.mkdir(folder_path);
+    }
 
-        FS.syncfs(true, () => {
-        // Callback function when sync is complete
-            resolve();
-            console.log(`${folder_path} mounted`);
-        });
+    if (!mounted_folders.has(folder_path)) {
+        FS.mount(IDBFS, {}, folder_path);
+        mounted_folders.add(folder_path);
+    }
+
+    await new Promise((resolve, reject) => {
+        FS.syncfs(true, error => error ? reject(error) : resolve());
     });
+    console.log(`${folder_path} mounted`);
 }
 
 function ToBase64_small(u8) 
@@ -638,21 +702,28 @@ function message_handler_queue_worker(msg, data, data2)
     else if(msg == "MSG_SNAPSHOT_RESTORED" || msg == "MSG_WORKSPACE_LOADED")
     {
         let cause = msg == "MSG_SNAPSHOT_RESTORED" ? "(snapshot)":"(workspace)";
+        for(let key of [
+            'OPT_BLITTER_ACCURACY', 'OPT_DRIVE_SPEED', 'OPT_CPU_REVISION',
+            'OPT_CPU_OVERCLOCKING', 'OPT_CPU_COPROCESSOR', 'OPT_AGNUS_REVISION', 'OPT_DENISE_REVISION',
+            'OPT_CHIP_RAM', 'OPT_SLOW_RAM', 'OPT_FAST_RAM', 'OPT_MOBO_RAM',
+            'OPT_Z3_RAM', 'OPT_MOBO_MODEL'
+        ]) {
+            settings_value_causes[key] = cause;
+        }
 
         //override loaded warp setting
         wasm_set_warp( warp_switch.prop('checked') ? 1 : 0)
 
         let v=wasm_get_config_item("BLITTER.ACCURACY");
-        $(`#button_OPT_BLITTER_ACCURACY`).text(`blitter accuracy=${v} ${cause}`);
+        update_blitter_accuracy_button(v, cause);
         
         v=wasm_get_config_item("DC.SPEED");
-        $(`#button_OPT_DRIVE_SPEED`).text(`drive speed=${v} ${cause}`);
+        update_floppy_drive_speed_button(v, cause);
 
         v=wasm_get_config_item("CPU.REVISION");
-        if(v<=2)
-            $(`#button_OPT_CPU_REVISION`).text(`CPU=680${v}0 ${cause}`);
-        else
-            $(`#button_OPT_CPU_REVISION`).text(`CPU=fake 030 for Settlers map size 8`);
+        $(`#button_OPT_CPU_REVISION`).text(
+            `CPU=${get_hardware_display('OPT_CPU_REVISION', v)} ${cause}`
+        );
         
         v=wasm_get_config_item("CPU.OVERCLOCKING");
         $(`#button_OPT_CPU_OVERCLOCKING`).text(`${Math.round((v==0?1:v)*7.09)} MHz ${cause}`);
@@ -671,6 +742,10 @@ function message_handler_queue_worker(msg, data, data2)
         $(`#button_${"OPT_CHIP_RAM"}`).text(`chip ram=${format_ram(wasm_get_config_item('CHIP_RAM'))} ${cause}`);
         $(`#button_${"OPT_SLOW_RAM"}`).text(`slow ram=${format_ram(wasm_get_config_item('SLOW_RAM'))} ${cause}`);
         $(`#button_${"OPT_FAST_RAM"}`).text(`fast ram=${format_ram(wasm_get_config_item('FAST_RAM'))} ${cause}`);
+        update_hardware_button('OPT_MOBO_RAM', wasm_get_config_item('MOBO_RAM'));
+        update_hardware_button('OPT_Z3_RAM', wasm_get_config_item('Z3_RAM'));
+        update_hardware_button('OPT_CPU_COPROCESSOR', wasm_get_config_item('CPU.COPROCESSOR'));
+        update_mobo_ram_visibility();
     
         update_model_from_hardware();
 
@@ -679,6 +754,20 @@ function message_handler_queue_worker(msg, data, data2)
 
         rom_restored_from_snapshot=true;
         rom_restored_cause = cause;
+        if(msg == "MSG_WORKSPACE_LOADED")
+        {
+            queueMicrotask(function(){
+            if(!is_running())
+            {
+                app.button_run_click();
+            }
+            else if(!emulator_currently_runs)
+            {
+                wasm_run();
+                try { connect_audio_processor(); } catch(e) { console.error(e); }
+            }
+            });
+        }
     } 
     else if(msg == "MSG_SER_OUT")
     {
@@ -724,43 +813,40 @@ async function fetchOpenROMS(osname='aros'){
         let response = await fetch("roms/emutos-amiga.bin");
         await installer('.rom_file', response);
     }
+    else if(osname=='kss')
+    {
+        let response = await fetch("https://raw.githubusercontent.com/Thaolia/KickSlopStart/rom/KickSlopStart.rom");
+        await installer('.rom_file', response);
+    }
 }
 
 
+function rom_icon_from_title(title, version){
+    let t=String(title ?? '').toLowerCase();
+    let v=String(version ?? '').toLowerCase();
+    if(t.length==0) return "img/rom_empty.png";
+    if(t.includes("kickslopstart") || v.includes("kickslopstart")) return "img/rom_kss.png";
+    if(t.includes("aros")) return "img/rom_aros.png";
+    if(t.includes("unknown")) return "img/rom_unknown.png";
+    if(t.includes("patched")) return "img/rom_patched.png";
+    if(t.includes("hyperion")) return "img/rom_hyperion.png";
+    if(t.includes("emutos")) return "img/rom_emutos.png";
+    return "img/rom_original.png";
+}
+
 function fill_rom_icons(){
     let rom_infos=JSON.parse(wasm_rom_info());
-    let icon="img/rom.png";
-    if(rom_infos.hasRom == "false")
-    {
-        icon="img/rom_empty.png";
-    }
-    else if(rom_infos.romTitle.toLowerCase().indexOf("aros")>=0)
-    {
-        icon="img/rom_aros.png";
-    }
-    else if(rom_infos.romTitle.toLowerCase().indexOf("unknown")>=0)
-    {
-        icon="img/rom_unknown.png";
-    }
-    else if(rom_infos.romTitle.toLowerCase().indexOf("patched")>=0)
-    {
-        icon="img/rom_patched.png";
-    }
-    else if(rom_infos.romTitle.toLowerCase().indexOf("hyperion")>=0)
-    {
-        icon="img/rom_hyperion.png";
-    }
-    else if(rom_infos.romTitle.toLowerCase().indexOf("emutos")>=0)
-    {   
-        icon="img/rom_emutos.png";
-    }    
-    else
-    {
-        icon="img/rom_original.png";
-    }
+    let isKickSlopStart = [rom_infos.romTitle, rom_infos.romVersion]
+        .some(value => typeof value === "string" && value.toLowerCase().includes("kickslopstart"));
+    let icon = rom_infos.hasRom == "false" ? "img/rom_empty.png" : rom_icon_from_title(rom_infos.romTitle, rom_infos.romVersion);
 
-    $("#rom_kickstart").attr("src", icon);
-    $("#kickstart_title").html(`${rom_infos.romTitle}<br>${rom_infos.romVersion}<br>${rom_infos.romReleased}<br>${rom_infos.romModel}`);
+    $("#rom_kickstart").attr({
+        src: icon,
+        alt: isKickSlopStart ? "KickSlopStart ROM" : "Kickstart ROM"
+    });
+    $("#kickstart_title").html([rom_infos.romTitle, rom_infos.romVersion, rom_infos.romReleased]
+        .map(value => $('<div>').text(value).html())
+        .join("<br>"));
 
     $("#button_delete_kickstart").show();
 }
@@ -795,7 +881,7 @@ function fill_ext_icons()
     }
 
     $("#rom_kickstart_ext").attr("src", icon);
-    $("#kickstart_ext_title").html(`${rom_infos.extTitle}<br>${rom_infos.extVersion}<br>${rom_infos.extReleased}<br>${rom_infos.extModel}`);
+    $("#kickstart_ext_title").html(`${rom_infos.extTitle}<br>${rom_infos.extVersion}<br>${rom_infos.extReleased}`);
 
     $("#button_delete_kickstart_ext").show();
 }
@@ -884,6 +970,8 @@ async function load_roms(install_to_core){
         console.error(e);
     }
 
+    fill_settings_rom_choice('rom');
+    fill_settings_rom_choice('rom_ext');
     return all_fine;
 }
 
@@ -1062,7 +1150,7 @@ function configure_file_dialog(reset=false)
                         {
                             alternate_filename=null;
                             current_path = current_path.replace('/config.retrosh','').replace(".vamiga","").replace(".vamiga","").replace(".vamiga","")
-                            if (!FS.analyzePath(workspace_path+"/"+current_path).exists) {
+                            if (!fs_exists(workspace_path+"/"+current_path)) {
                                 FS.mkdir(workspace_path +"/"+ current_path);
                             }
                             else
@@ -1110,7 +1198,7 @@ function configure_file_dialog(reset=false)
                                 
 
                                 alternate_filename = incrementLastNumber(current_path)                              
-                                while (FS.analyzePath(workspace_path+"/"+alternate_filename).exists) {
+                                while (fs_exists(workspace_path+"/"+alternate_filename)) {
                                     alternate_filename = incrementLastNumber(alternate_filename)
                                 }
 
@@ -1128,21 +1216,35 @@ function configure_file_dialog(reset=false)
                                 }
                             }    
                         }
-                        FS.syncfs(()=>{});
 
+                        try {
+                            await new Promise((resolve, reject) => {
+                                FS.syncfs(false, error => error ? reject(error) : resolve());
+                            });
+                        } catch (error) {
+                            console.error("Failed to save imported workspace", error);
+                            alert(`Failed to save imported workspace: ${error.message || error}`);
+                            return;
+                        }
+
+                        let open_workspace_browser = true;
                         if(workspaces_found.length==1)
                         {
                             let load_now = confirm(`imported workspace ${alternate_filename?alternate_filename:current_path} would you like to load it now ?`);
                             if(load_now)
                             {
                                 load_workspace(alternate_filename?alternate_filename:current_path)
+                                open_workspace_browser = false;
                             }
                         }
                         else
                         {
                             alert(`imported ${workspaces_found.length} workspaces`);
                         }
-                        setTimeout(()=>document.getElementById("sel_browser_workspace_db").click(), 500);
+                        if(open_workspace_browser)
+                        {
+                            setTimeout(()=>document.getElementById("sel_browser_workspace_db").click(), 500);
+                        }
                         return;
                     }
                     
@@ -1344,7 +1446,7 @@ async function prompt_for_drive(folder=false)
                 if (!parts[i]) continue;
                 current += '/' + parts[i];
                 try {
-                    if (!FS.analyzePath(current).exists) {
+                    if (!fs_exists(current)) {
                         FS.mkdir(current);
                     }
                 } catch (e) {  }
@@ -2091,6 +2193,13 @@ function InitWrappers() {
 
     wasm_cut_layers = Module.cwrap('wasm_cut_layers', 'undefined', ['number']);
     wasm_rom_info = Module.cwrap('wasm_rom_info', 'string');
+    wasm_rom_classify = function (rom_data) {
+        let buf = Module._malloc(rom_data.byteLength);
+        Module.HEAPU8.set(rom_data, buf);
+        let result = Module.ccall('wasm_rom_classify', 'string', ['number','number'], [buf, rom_data.byteLength]);
+        Module._free(buf);
+        return JSON.parse(result);
+    }
 
     wasm_get_cpu_cycles = Module.cwrap('wasm_get_cpu_cycles', 'number');
     wasm_set_color_palette = Module.cwrap('wasm_set_color_palette', 'undefined', ['string']);
@@ -2111,6 +2220,11 @@ function InitWrappers() {
     wasm_get_access_slow_size = Module.cwrap('wasm_get_access_slow_size', 'number');
     wasm_get_access_fast_size = Module.cwrap('wasm_get_access_fast_size', 'number');
     wasm_get_fast_base = Module.cwrap('wasm_get_fast_base', 'number');
+    wasm_get_access_mobo_size = Module.cwrap('wasm_get_access_mobo_size', 'number');
+    wasm_get_access_z3_size = Module.cwrap('wasm_get_access_z3_size', 'number');
+    wasm_get_mobo_base = Module.cwrap('wasm_get_mobo_base', 'number');
+    wasm_get_z3_base = Module.cwrap('wasm_get_z3_base', 'number');
+    wasm_get_port_width = Module.cwrap('wasm_get_port_width', 'number', ['number']);
     wasm_get_rom_size = Module.cwrap('wasm_get_rom_size', 'number');
     wasm_poke = Module.cwrap('wasm_poke', 'undefined', ['number', 'number']);
     wasm_has_disk = Module.cwrap('wasm_has_disk', 'number', ['string']);
@@ -2119,12 +2233,13 @@ function InitWrappers() {
     wasm_export_as_folder = Module.cwrap('wasm_export_as_folder', 'string', ['string', 'string']);
     wasm_configure = Module.cwrap('wasm_configure', 'string', ['string', 'string']);
     wasm_configure_multi = Module.cwrap('wasm_configure_multi', 'string', ['string']);
-    wasm_configure_key = Module.cwrap('wasm_configure_key', 'string', ['string', 'string', 'string']);
+    wasm_configure_key = Module.cwrap('wasm_configure_key', 'string', ['string', 'string']);
     wasm_write_string_to_ser = Module.cwrap('wasm_write_string_to_ser', 'undefined', ['string']);
     wasm_print_error = Module.cwrap('wasm_print_error', 'undefined', ['number']);
     wasm_power_on = Module.cwrap('wasm_power_on', 'string', ['number']);
     wasm_get_sound_buffer_address = Module.cwrap('wasm_get_sound_buffer_address', 'number');
     wasm_copy_into_sound_buffer = Module.cwrap('wasm_copy_into_sound_buffer', 'number');
+    wasm_get_audio_buffer_fill_level = Module.cwrap('wasm_get_audio_buffer_fill_level', 'number');
     wasm_set_sample_rate = Module.cwrap('wasm_set_sample_rate', 'undefined', ['number']);
     wasm_mouse = Module.cwrap('wasm_mouse', 'undefined', ['number','number','number']);
     wasm_mouse_button = Module.cwrap('wasm_mouse_button', 'undefined', ['number','number','number']);
@@ -2889,6 +3004,8 @@ function InitWrappers() {
     $('#navbar').on('shown.bs.collapse', function () { 
     });
 
+    setTimeout(iPadOS27TopBlurBugfix, 200);
+
     add_click("button_show_menu", function() {
         $('#navbar').collapse('toggle');
     });
@@ -3358,6 +3475,106 @@ function bind_config(key, default_value){
         save_setting(key, this.checked);
     });
 }
+
+const audio_asr_setting_key = 'OPT_AUD_ASR';
+const audio_asr_switch = document.getElementById('audio_asr_switch');
+const stored_audio_asr = load_setting(audio_asr_setting_key, true);
+audio_asr_switch.checked = stored_audio_asr === true || stored_audio_asr === 'true';
+const update_audio_asr_help = () => {
+    $('#audio_asr_help').text(audio_asr_switch.checked
+        ? 'The sample rate is continuously fine-tuned to keep the audio buffer about half full. This prevents crackling caused by buffer underruns or overflows.'
+        : 'The audio is generated at the fixed host sample rate. Small timing differences between emulator and audio device may cause the buffer to run empty or overflow, resulting in crackling.');
+};
+update_audio_asr_help();
+let audio_asr_error = wasm_configure('AUD.ASR', String(audio_asr_switch.checked));
+if (audio_asr_error.length > 0) {
+    console.error('Failed to configure adaptive sample rate', audio_asr_error);
+    alert(`Failed to configure adaptive sample rate: ${audio_asr_error}`);
+}
+audio_asr_switch.addEventListener('change', () => {
+    const enabled = audio_asr_switch.checked;
+    audio_asr_error = wasm_configure('AUD.ASR', String(enabled));
+    if (audio_asr_error.length > 0) {
+        console.error('Failed to configure adaptive sample rate', audio_asr_error);
+        alert(`Failed to configure adaptive sample rate: ${audio_asr_error}`);
+        audio_asr_switch.checked = !enabled;
+        update_audio_asr_help();
+        return;
+    }
+    save_setting(audio_asr_setting_key, enabled);
+    update_audio_asr_help();
+});
+
+const audio_buffer_size_setting_key = 'OPT_AUD_BUFFER_SIZE';
+const audio_buffer_size_input = document.getElementById('audio_buffer_size_input');
+const audio_buffer_size_text = document.getElementById('audio_buffer_size_text');
+const show_audio_buffer_size = (size) => {
+    audio_buffer_size_text.textContent = `audio buffer capacity = ${size} samples`;
+};
+const audio_buffer_fill_text = document.getElementById('audio_buffer_fill_text');
+const default_audio_buffer_size = 4096;
+const stored_audio_buffer_size = Number(load_setting(audio_buffer_size_setting_key, default_audio_buffer_size));
+const clamped_audio_buffer_size = Number.isFinite(stored_audio_buffer_size)
+    ? Math.max(4096, Math.min(16384, stored_audio_buffer_size))
+    : default_audio_buffer_size;
+let audio_buffer_size = 4096 + Math.round((clamped_audio_buffer_size - 4096) / 1024) * 1024;
+audio_buffer_size_input.value = String(audio_buffer_size);
+show_audio_buffer_size(audio_buffer_size);
+let audio_buffer_size_error = wasm_configure('AUD.BUFFER_SIZE', String(audio_buffer_size));
+if (audio_buffer_size_error.length > 0) {
+    console.error('Failed to configure audio buffer size', audio_buffer_size_error);
+    alert(`Failed to configure audio buffer size: ${audio_buffer_size_error}`);
+} else {
+    save_setting(audio_buffer_size_setting_key, audio_buffer_size);
+}
+const update_audio_buffer_fill = () => {
+    const fill_level = Math.max(0, Math.min(1, Number(wasm_get_audio_buffer_fill_level())));
+    const fill_percent = Math.round(fill_level * 100);
+    audio_buffer_fill_text.textContent = `A larger buffer reduces crackling but adds latency. buffer fill level: ${fill_percent}%`;
+};
+audio_buffer_size_input.addEventListener('input', () => {
+    show_audio_buffer_size(audio_buffer_size_input.value);
+    update_audio_buffer_fill();
+});
+audio_buffer_size_input.addEventListener('change', () => {
+    const requested_size = Number(audio_buffer_size_input.value);
+    const previous_size = audio_buffer_size;
+    audio_buffer_size_error = wasm_configure('AUD.BUFFER_SIZE', String(requested_size));
+    if (audio_buffer_size_error.length > 0) {
+        console.error('Failed to configure audio buffer size', audio_buffer_size_error);
+        alert(`Failed to configure audio buffer size: ${audio_buffer_size_error}`);
+        audio_buffer_size_input.value = String(previous_size);
+        show_audio_buffer_size(previous_size);
+        return;
+    }
+
+    audio_buffer_size = requested_size;
+    save_setting(audio_buffer_size_setting_key, requested_size);
+    update_audio_buffer_fill();
+});
+let audio_buffer_fill_timer = null;
+$('#modal_settings').on('show.bs.modal', () => {
+    audio_asr_switch.checked = wasm_get_config_item('AUD.ASR') != 0;
+    update_audio_asr_help();
+    audio_buffer_size = wasm_get_config_item('AUD.BUFFER_SIZE');
+    audio_buffer_size_input.value = String(audio_buffer_size);
+    show_audio_buffer_size(audio_buffer_size);
+    update_audio_buffer_fill();
+});
+$('#modal_settings').on('shown.bs.modal', () => {
+    update_audio_buffer_fill();
+    if (audio_buffer_fill_timer === null) {
+        audio_buffer_fill_timer = setInterval(update_audio_buffer_fill, 333);
+    }
+});
+$('#modal_settings').on('hidden.bs.modal', () => {
+    if (audio_buffer_fill_timer !== null) {
+        clearInterval(audio_buffer_fill_timer);
+        audio_buffer_fill_timer = null;
+    }
+});
+update_audio_buffer_fill();
+
 bind_config("OPT_CLX_SPR_SPR", true);
 bind_config("OPT_CLX_SPR_PLF", true);
 bind_config("OPT_CLX_PLF_PLF", true);
@@ -3395,6 +3612,13 @@ function validate_hardware()
 }
 
 validate_hardware();
+// Migrate the pre-v6 motherboard selection stored as a memory bank map.
+var default_mobo_model = load_setting(
+    'OPT_MEM_BANKMAP',
+    load_setting('OPT_AGNUS_REVISION', 'ECS_1MB') === 'AGA' ? 'A1200' : 'A500'
+);
+wasm_configure("MOBO_MODEL", load_setting('OPT_MOBO_MODEL', default_mobo_model));
+wasm_configure("CIA_REVISION", load_setting('OPT_CIA_REVISION', 'MOS_8520_DIP'));
 
 function bind_config_choice(key, name, values, default_value, value2text=null, text2value=null, targetElement=null, updated_func=null){
     value2text = value2text == null ? (t)=>t: value2text;
@@ -3402,7 +3626,7 @@ function bind_config_choice(key, name, values, default_value, value2text=null, t
     
     $(targetElement==null?'#hardware_settings':targetElement).append(
     `
-    <div class="dropdown mr-1 mt-3">
+    <div class="dropdown mr-1 mt-3" style="max-width:100%">
         <button id="button_${key}" class="btn btn-primary dropdown-toggle text-right" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
         ${name}
         </button>
@@ -3445,6 +3669,7 @@ function bind_config_choice(key, name, values, default_value, value2text=null, t
                 updated_func(value2text(previous));
             return;
         }
+        delete settings_value_causes[key];
         show_choice(choice);
         set_active(text2value(choice));
         if(updated_func!=null)
@@ -3461,7 +3686,15 @@ function bind_config_choice(key, name, values, default_value, value2text=null, t
 }
 
 
-bind_config_choice("OPT_BLITTER_ACCURACY", "blitter accuracy",['0','1','2'],'2');
+bind_config_choice(
+    "OPT_BLITTER_ACCURACY",
+    "blitter accuracy",
+    ['0','1','2'],
+    '2',
+    blitter_accuracy_text,
+    blitter_accuracy_value,
+    '#amiga_misc_settings'
+);
 
 show_drive_config = (c)=>{
     $('#div_drives').html(`
@@ -3478,8 +3711,8 @@ show_drive_config = (c)=>{
 }
 
 bind_config_choice("OPT_floppy_drive_count", "floppy drives",['1', '2', '3', '4'],'2',
-null,null,null,show_drive_config);
-$('#hardware_settings').append(`<div id="div_drives"style="font-size: smaller" class="ml-3 vbk_choice_text"></div>`);
+null,null,'#floppy_settings',show_drive_config);
+$('#floppy_settings').append(`<div id="div_drives"style="font-size: smaller" class="ml-3 vbk_choice_text"></div>`);
 show_drive_config();
 df0_poll_sound = load_setting('df0_poll_sound', true);
 $("#cb_df0_poll_sound").prop('checked',df0_poll_sound);
@@ -3488,19 +3721,33 @@ $("#cb_df0_poll_sound").change( function() {
     save_setting('df0_poll_sound', this.checked);
 });
 
-bind_config_choice("OPT_DRIVE_SPEED", "floppy drive speed",['-1', '1', '2', '4', '8'],'1');
+bind_config_choice(
+    "OPT_DRIVE_SPEED",
+    "floppy drive speed",
+    ['-1', '1', '2', '4', '8'],
+    '1',
+    floppy_drive_speed_text,
+    floppy_drive_speed_value,
+    '#floppy_settings'
+);
 
 const CUSTOM_MODEL_KEY = 'CUSTOM';
 
 var amiga_models = {
-    "A1000": { name: "A1000", chipset: "OCS <span style='font-size: x-small; display: inline-block; line-height: 1.1; vertical-align: top'>early<br>rev.</span>", agnus: "OCS_OLD", denise: "OCS", chip: "512", slow: "0", fast: "0", cpu: "0", clock: "0" },
-    "A500_UNEXPANDED": { name: "A500", chipset: "OCS", agnus: "OCS", denise: "OCS", chip: "512", slow: "0", fast: "0", cpu: "0", clock: "0" },
-    "A500_VANILLA": { name: "A500", chipset: "OCS", agnus: "OCS", denise: "OCS", chip: "512", slow: "512", fast: "0", cpu: "0", clock: "0" },
-    "A500+_STOCK": { name: "A500+", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", chip: "1024", slow: "0", fast: "0", cpu: "0", clock: "0" },
-    "A500+_BOOST": { name: "A500+", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", chip: "2048", slow: "0", fast: "2048", cpu: "0", clock: "0" },
-    "A1200_STOCK": { name: "A1200", chipset: "AGA", agnus: "AGA", denise: "AGA", chip: "2048", slow: "0", fast: "0", cpu: "2", clock: "2" },
-    "A1200_BOOST": { name: "A1200", chipset: "AGA", agnus: "AGA", denise: "AGA", chip: "2048", slow: "0", fast: "8192", cpu: "2", clock: "4" }
+    "A1000": { name: "A1000", chipset: "OCS <span style='font-size: x-small; display: inline-block; line-height: 1.1; vertical-align: top'>early<br>rev.</span>", agnus: "OCS_OLD", denise: "OCS", cia: "MOS_8520_DIP", chip: "512", slow: "0", fast: "0", cpu: "0", clock: "0", motherboard: "A1000" },
+    "A500_UNEXPANDED": { name: "A500", chipset: "OCS", agnus: "OCS", denise: "OCS", cia: "MOS_8520_DIP", chip: "512", slow: "0", fast: "0", cpu: "0", clock: "0", motherboard: "A500" },
+    "A500_VANILLA": { name: "A500", chipset: "OCS", agnus: "OCS", denise: "OCS", cia: "MOS_8520_DIP", chip: "512", slow: "512", fast: "0", cpu: "0", clock: "0", motherboard: "A500" },
+    "A500+_STOCK": { name: "A500+", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", cia: "MOS_8520_DIP", chip: "1024", slow: "0", fast: "0", cpu: "0", clock: "0", motherboard: "A500P" },
+    "A500+_BOOST": { name: "A500+", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", cia: "MOS_8520_DIP", chip: "2048", slow: "0", fast: "2048", cpu: "0", clock: "0", motherboard: "A500P" },
+    "A600": { name: "A600", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", cia: "MOS_8520_PLCC", chip: "1024", slow: "0", fast: "0", cpu: "0", clock: "0", motherboard: "A600" },
+    "A3000": { name: "A3000", chipset: "ECS", agnus: "ECS_2MB", denise: "ECS", cia: "MOS_8520_DIP", chip: "1024", slow: "0", fast: "0", mobo: "1024", z3: "0", cpu: "5", fpu: "2", clock: "4", motherboard: "A3000" },
+    "A1200": { name: "A1200", chipset: "AGA", agnus: "AGA", denise: "AGA", cia: "MOS_8520_PLCC", chip: "2048", slow: "0", fast: "0", cpu: "2", clock: "2", motherboard: "A1200" },
+    "A4000": { name: "A4000", chipset: "AGA", agnus: "AGA", denise: "AGA", cia: "MOS_8520_DIP", chip: "2048", slow: "0", fast: "0", mobo: "4096", z3: "0", cpu: "8", fpu: "2", clock: "4", motherboard: "A4000" }
 };
+
+function has_ramsey(motherboard) {
+    return motherboard === 'A3000' || motherboard === 'A4000';
+}
 
 function format_ram(kb) {
     let v = parseInt(kb);
@@ -3521,13 +3768,16 @@ function model_ram_display(m) {
     if (parseInt(m.chip) > 0) parts.push(`${format_ram(m.chip)} chip`);
     if (parseInt(m.slow) > 0) parts.push(`${format_ram(m.slow)} slow`);
     if (parseInt(m.fast) > 0) parts.push(`${format_ram(m.fast)} fast`);
+    if (parseInt(m.mobo) > 0) parts.push(`${format_ram(m.mobo)} mobo`);
+    if (parseInt(m.z3) > 0) parts.push(`${format_ram(m.z3)} z3`);
     return parts.length > 0 ? parts.join(' + ') : 'no ram';
 }
 
 function model_cpu_display(m) {
     let cpu = get_hardware_display('OPT_CPU_REVISION', parseInt(m.cpu));
     let clock = get_hardware_display('OPT_CPU_OVERCLOCKING', parseInt(m.clock));
-    return `${cpu} @ ${clock}`;
+    let fpu = parseInt(m.fpu ?? '0') > 0 ? ` + ${fpu_labels[parseInt(m.fpu)]}` : '';
+    return `${cpu}${fpu} @ ${clock}`;
 }
 
 function model_display(key) {
@@ -3558,6 +3808,25 @@ function chip_desc_lookup(map, t) {
     return found.length > 0 ? found[0].v : t;
 }
 
+const cpu_revision_labels = {
+    0: '68000',
+    1: '68010',
+    2: '68EC020',
+    3: '68020',
+    4: '68EC030',
+    5: '68030',
+    6: '68EC040',
+    7: '68LC040',
+    8: '68040'
+};
+const cpu_revision_values = Object.fromEntries(
+    Object.entries(cpu_revision_labels).map(([value, label]) => [label, Number(value)])
+);
+const fpu_labels = { 0: 'none', 1: '68881', 2: '68882' };
+const fpu_values = Object.fromEntries(
+    Object.entries(fpu_labels).map(([value, label]) => [label, Number(value)])
+);
+
 function get_hardware_display(key, value) {
     if (key == 'OPT_AGNUS_REVISION') {
         let found = agnus_map.filter(e => e.v === value);
@@ -3567,11 +3836,15 @@ function get_hardware_display(key, value) {
         let found = denise_map.filter(e => e.v === value);
         return found.length > 0 ? chip_desc_display(found[0].t) : value;
     }
-    if (key == 'OPT_CHIP_RAM' || key == 'OPT_SLOW_RAM' || key == 'OPT_FAST_RAM') {
+    if (key == 'OPT_CHIP_RAM' || key == 'OPT_SLOW_RAM' || key == 'OPT_FAST_RAM' ||
+        key == 'OPT_MOBO_RAM' || key == 'OPT_Z3_RAM') {
         return format_ram(value);
     }
     if (key == 'OPT_CPU_REVISION') {
-        return value == 4 ? `fake 030 for Settlers map size 8` : (68000 + value * 10);
+        return cpu_revision_labels[value] ?? value;
+    }
+    if (key == 'OPT_CPU_COPROCESSOR') {
+        return fpu_labels[value] ?? value;
     }
     if (key == 'OPT_CPU_OVERCLOCKING') {
         return Math.round((value == 0 ? 1 : value) * 7.09) + ' MHz';
@@ -3579,7 +3852,7 @@ function get_hardware_display(key, value) {
     return value;
 }
 
-function update_hardware_button(key, value) {
+function update_hardware_button(key, value, cause=settings_value_causes[key] || '') {
     let display = get_hardware_display(key, value);
     let names = {
         'OPT_AGNUS_REVISION': 'agnus revision',
@@ -3587,16 +3860,71 @@ function update_hardware_button(key, value) {
         'OPT_CHIP_RAM': 'chip ram',
         'OPT_SLOW_RAM': 'slow ram',
         'OPT_FAST_RAM': 'fast ram',
+        'OPT_MOBO_RAM': 'motherboard ram',
+        'OPT_Z3_RAM': 'Z3 ram',
         'OPT_CPU_REVISION': 'CPU',
+        'OPT_CPU_COPROCESSOR': 'FPU',
         'OPT_CPU_OVERCLOCKING': ''
     };
     let name = names[key] || '';
-    $(`#button_${key}`).html(`${name}${name.length > 0 ? '=' : ''}${display}`);
+    $(`#button_${key}`).html(`${name}${name.length > 0 ? '=' : ''}${display} ${cause}`.trim());
     let active_val = String(value);
     if (key === 'OPT_AGNUS_REVISION' && agnus_revs[value] !== undefined) active_val = agnus_revs[value];
     if (key === 'OPT_DENISE_REVISION' && denise_revs[value] !== undefined) active_val = denise_revs[value];
     $(`#choose_${key} a`).removeClass('active');
     $(`#choose_${key} a[data-choice="${active_val}"]`).addClass('active');
+}
+
+function update_fpu_setting_ui() {
+    let button = $('#button_OPT_CPU_COPROCESSOR');
+    if (!button.length) return;
+
+    let cpuRevision = Number(wasm_get_config_item('CPU.REVISION'));
+    let internalFpu = cpuRevision === cpu_revision_values['68040'];
+    let noFpu = cpuRevision === cpu_revision_values['68EC040'] ||
+        cpuRevision === cpu_revision_values['68LC040'];
+    button.prop('disabled', internalFpu || noFpu);
+
+    if (internalFpu) {
+        button.text('FPU=68040 internal');
+        return;
+    }
+
+    if (noFpu) {
+        button.text('FPU=not present in 68EC/LC040');
+        return;
+    }
+
+    let fpu = wasm_get_config_item('CPU.COPROCESSOR');
+    button.html(`FPU=${get_hardware_display('OPT_CPU_COPROCESSOR', fpu)}`);
+}
+
+function sync_settings_from_core() {
+    update_hardware_button('OPT_AGNUS_REVISION',
+        agnus_revs[wasm_get_config_item('AGNUS.REVISION')]);
+    update_hardware_button('OPT_DENISE_REVISION',
+        denise_revs[wasm_get_config_item('DENISE.REVISION')]);
+    update_hardware_button('OPT_CHIP_RAM', wasm_get_config_item('CHIP_RAM'));
+    update_hardware_button('OPT_SLOW_RAM', wasm_get_config_item('SLOW_RAM'));
+    update_hardware_button('OPT_FAST_RAM', wasm_get_config_item('FAST_RAM'));
+    update_hardware_button('OPT_MOBO_RAM', wasm_get_config_item('MOBO_RAM'));
+    update_hardware_button('OPT_Z3_RAM', wasm_get_config_item('Z3_RAM'));
+    update_hardware_button('OPT_CPU_REVISION', wasm_get_config_item('CPU.REVISION'));
+    update_hardware_button('OPT_CPU_OVERCLOCKING', wasm_get_config_item('CPU.OVERCLOCKING'));
+    update_hardware_button('OPT_CPU_COPROCESSOR', wasm_get_config_item('CPU.COPROCESSOR'));
+    update_mobo_ram_visibility();
+    update_fpu_setting_ui();
+
+    $('#button_game_controller_type_choice').text(`button count=${joystick_button_count}`);
+    document.querySelectorAll('.gc_choice_text').forEach(element => {
+        element.style.display = 'none';
+    });
+    let joystick_description = document.getElementById(`gc_buttons_${joystick_button_count}`);
+    if (joystick_description) {
+        joystick_description.style.display = 'inherit';
+    }
+
+    update_model_from_hardware();
 }
 
 function model_entry_html(key) {
@@ -3620,7 +3948,7 @@ function remove_custom_model() {
 
 function show_current_model(model_key) {
     current_model = model_key;
-    $('#button_OPT_AMIGA_MODEL').html(`model=${model_display(model_key)}`);
+    $('#button_OPT_AMIGA_MODEL').html(model_display(model_key));
     $('#choose_OPT_AMIGA_MODEL a').removeClass('active');
     $(`#choose_OPT_AMIGA_MODEL a[data-model="${model_key}"]`).addClass('active');
 }
@@ -3628,15 +3956,23 @@ function show_current_model(model_key) {
 function apply_model(model_key) {
     let preset = amiga_models[model_key];
     if (!preset) return;
+    let mobo = preset.mobo ?? '0';
+    let z3 = preset.z3 ?? '0';
+    let fpu = preset.fpu ?? '0';
 
     let config_lines = [
         `AGNUS_REVISION=${preset.agnus}`,
         `DENISE_REVISION=${preset.denise}`,
+        `CIA_REVISION=${preset.cia ?? 'MOS_8520_DIP'}`,
         `CHIP_RAM=${preset.chip}`,
         `SLOW_RAM=${preset.slow}`,
         `FAST_RAM=${preset.fast}`,
+        `MOBO_RAM=${mobo}`,
+        `Z3_RAM=${z3}`,
         `CPU_REVISION=${preset.cpu}`,
-        `CPU_OVERCLOCKING=${preset.clock}`
+        `CPU_OVERCLOCKING=${preset.clock}`,
+        `CPU_COPROCESSOR=${fpu}`,
+        `MOBO_MODEL=${preset.motherboard}`
     ].join('\n');
 
     let result = wasm_configure_multi(config_lines);
@@ -3645,39 +3981,66 @@ function apply_model(model_key) {
         return;
     }
 
+    for(let key of [
+        'OPT_AGNUS_REVISION', 'OPT_DENISE_REVISION', 'OPT_CHIP_RAM',
+        'OPT_SLOW_RAM', 'OPT_FAST_RAM', 'OPT_MOBO_RAM', 'OPT_Z3_RAM',
+        'OPT_CPU_REVISION', 'OPT_CPU_OVERCLOCKING', 'OPT_CPU_COPROCESSOR',
+        'OPT_MOBO_MODEL'
+    ]) {
+        delete settings_value_causes[key];
+    }
+
     save_setting('OPT_AGNUS_REVISION', preset.agnus);
     save_setting('OPT_DENISE_REVISION', preset.denise);
+    save_setting('OPT_CIA_REVISION', preset.cia ?? 'MOS_8520_DIP');
     save_setting('OPT_CHIP_RAM', preset.chip);
     save_setting('OPT_SLOW_RAM', preset.slow);
     save_setting('OPT_FAST_RAM', preset.fast);
+    save_setting('OPT_MOBO_RAM', mobo);
+    save_setting('OPT_Z3_RAM', z3);
     save_setting('OPT_CPU_REVISION', preset.cpu);
     save_setting('OPT_CPU_OVERCLOCKING', preset.clock);
+    save_setting('OPT_CPU_COPROCESSOR', fpu);
+    save_setting('OPT_MOBO_MODEL', preset.motherboard);
 
     update_hardware_button('OPT_AGNUS_REVISION', preset.agnus);
     update_hardware_button('OPT_DENISE_REVISION', preset.denise);
     update_hardware_button('OPT_CHIP_RAM', preset.chip);
     update_hardware_button('OPT_SLOW_RAM', preset.slow);
     update_hardware_button('OPT_FAST_RAM', preset.fast);
+    update_hardware_button('OPT_MOBO_RAM', mobo);
+    update_hardware_button('OPT_Z3_RAM', z3);
     update_hardware_button('OPT_CPU_REVISION', preset.cpu);
     update_hardware_button('OPT_CPU_OVERCLOCKING', preset.clock);
+    update_hardware_button('OPT_CPU_COPROCESSOR', fpu);
+    update_mobo_ram_visibility();
+    update_fpu_setting_ui();
 
     if (model_key !== CUSTOM_MODEL_KEY) remove_custom_model();
     show_current_model(model_key);
 }
 
 function update_model_from_hardware(preset=null) {
+    update_fpu_setting_ui();
+
     let agnus_v = wasm_get_config_item("AGNUS.REVISION");
     let denise_v = wasm_get_config_item("DENISE.REVISION");
+    let cia_v = wasm_get_config_item("CIA.REVISION");
     let cpu_v = wasm_get_config_item("CPU.REVISION");
 
     let agnus = agnus_revs[agnus_v] !== undefined ? agnus_revs[agnus_v] : String(agnus_v);
     let denise = denise_revs[denise_v] !== undefined ? denise_revs[denise_v] : String(denise_v);
+    let cia = cia_revs[cia_v] !== undefined ? cia_revs[cia_v] : String(cia_v);
     let cpu = String(cpu_v);
     let chip_v = String(wasm_get_config_item('CHIP_RAM'));
     let slow_v = String(wasm_get_config_item('SLOW_RAM'));
     let fast_v = String(wasm_get_config_item('FAST_RAM'));
+    let mobo_v = String(wasm_get_config_item('MOBO_RAM'));
+    let z3_v = String(wasm_get_config_item('Z3_RAM'));
 
     let clock_v = String(wasm_get_config_item('CPU.OVERCLOCKING'));
+    let fpu_v = String(wasm_get_config_item('CPU.COPROCESSOR'));
+    let motherboard_v = motherboard_names[wasm_get_config_item('MOBO.MODEL')] || 'A500';
 
     // Keep the dedicated FAST RAM UI in sync with the core. In case it was altered by the Core due to AROS which needs 1MB
     // The stored setting is never touched here: during startup this runs before the
@@ -3692,23 +4055,24 @@ function update_model_from_hardware(preset=null) {
         if (key === CUSTOM_MODEL_KEY) continue;
         let m = amiga_models[key];
         if (m.agnus === agnus && m.denise === denise &&
+            (m.cia ?? 'MOS_8520_DIP') === cia &&
             m.chip === chip_v && m.slow === slow_v && m.fast === fast_v &&
-            String(m.cpu) === cpu && String(m.clock) === clock_v) {
+            (m.mobo ?? '0') === mobo_v && (m.z3 ?? '0') === z3_v &&
+            String(m.cpu) === cpu && String(m.clock) === clock_v &&
+            (m.fpu ?? '0') === fpu_v &&
+            m.motherboard === motherboard_v) {
             remove_custom_model();
             show_current_model(key);
             return;
         }
     }
 
-    let base = null;
-    for (let key in amiga_models) {
-        if (key === CUSTOM_MODEL_KEY) continue;
-        let m = amiga_models[key];
-        if (m.agnus === agnus && m.denise === denise) {
-            base = m;
-            break;
-        }
-    }
+    let candidates = Object.keys(amiga_models)
+        .filter(key => key !== CUSTOM_MODEL_KEY)
+        .map(key => amiga_models[key])
+        .filter(m => m.agnus === agnus && m.denise === denise &&
+            (m.cia ?? 'MOS_8520_DIP') === cia);
+    let base = candidates.find(m => m.motherboard === motherboard_v) || candidates[0] || null;
 
     // Agnus ECS 1MB + Denise OCS was a common A500 shipping variant
     if (!base && agnus === 'ECS_1MB' && denise === 'OCS') {
@@ -3720,11 +4084,16 @@ function update_model_from_hardware(preset=null) {
         chipset: base ? base.chipset : agnus,
         agnus: agnus,
         denise: denise,
+        cia: cia,
         chip: chip_v,
         slow: slow_v,
         fast: fast_v,
+        mobo: mobo_v,
+        z3: z3_v,
         cpu: String(cpu_v),
-        clock: clock_v
+        fpu: fpu_v,
+        clock: clock_v,
+        motherboard: motherboard_v
     });
     show_current_model(CUSTOM_MODEL_KEY);
 }
@@ -3735,15 +4104,39 @@ let model_list = '';
 for (let key of Object.keys(amiga_models)) {
     model_list += model_entry_html(key);
 }
-$('#hardware_settings').append(`<div class="mt-4">model settings</div>`);
-$('#hardware_settings').append(`
-<div class="dropdown mr-1 mt-3">
+$('#amiga_model_settings').append(`<div>Personal Computer</div>`);
+$('#amiga_model_settings').append(`
+<div class="d-flex flex-wrap align-items-center">
+<div class="dropdown mr-3 mt-3" style="max-width:100%">
     <button id="button_OPT_AMIGA_MODEL" class="btn btn-primary dropdown-toggle text-right" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-    model
+    computer
     </button>
     <div id="choose_OPT_AMIGA_MODEL" class="dropdown-menu dropdown-menu-right" aria-labelledby="dropdownMenuButton">
     ${model_list}
     </div>
+</div>
+<div class="custom-control custom-switch mt-3">
+    <input type="checkbox" class="custom-control-input" id="ntsc_pixel_ratio_switch" />
+    <label class="custom-control-label" for="ntsc_pixel_ratio_switch">NTSC <span style="font-size: x-small;">(instead of PAL)</span></label>
+</div>
+</div>
+<div class="mt-4">Kickstart</div><span style="font-size: smaller;">(changing a rom restarts the machine)</span>
+<div class="d-flex flex-wrap align-items-center">
+    <div class="dropdown mr-1 mt-3" style="max-width:100%">
+        <button id="button_settings_rom" class="btn btn-primary dropdown-toggle text-right" style="max-width:100%;display:inline-flex;align-items:center" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+        kickstart
+        </button>
+        <div id="choose_settings_rom" class="dropdown-menu dropdown-menu-right" aria-labelledby="dropdownMenuButton">
+        </div>
+    </div>
+    <div id="div_settings_rom_ext" class="dropdown mr-1 mt-3" style="max-width:100%">
+        <button id="button_settings_rom_ext" class="btn btn-primary dropdown-toggle text-right" style="max-width:100%;display:inline-flex;align-items:center" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+        extension
+        </button>
+        <div id="choose_settings_rom_ext" class="dropdown-menu dropdown-menu-right" aria-labelledby="dropdownMenuButton">
+        </div>
+    </div>
+    <button id="button_rom_dialog" type="button" class="btn btn-outline-primary mr-1 mt-3">+ manage kickstarts...</button>
 </div>
 `);
 
@@ -3755,7 +4148,15 @@ $('#choose_OPT_AMIGA_MODEL').on('click', 'a', function () {
 
 show_current_model(current_model);
 
-$('#hardware_settings').append(`<div class="mt-4">hardware settings</div><span style="font-size: smaller;">(shuts machine down on agnus model or memory change)</span>`);
+function update_mobo_ram_visibility() {
+    let supportsRamsey = has_ramsey(motherboard_names[wasm_get_config_item('MOBO.MODEL')]);
+    $('#div_mobo_ram').toggle(supportsRamsey);
+}
+window.update_mobo_ram_visibility = update_mobo_ram_visibility;
+window.update_hardware_button = update_hardware_button;
+window.get_hardware_display = get_hardware_display;
+
+$('#hardware_settings').append(`<div class="mt-4">Chip Set</div><span style="font-size: smaller;">(shuts machine down on agnus model or memory change)</span>`);
 
 
 agnus_map = [
@@ -3793,15 +4194,22 @@ bind_config_choice("OPT_DENISE_REVISION", "denise revision",['OCS','ECS','AGA'],
 bind_config_choice("OPT_CHIP_RAM", "chip ram",['256', '512', '1024', '2048'],'2048', (v)=>format_ram(v), t=>parse_ram(t), null, ()=>update_model_from_hardware());
 bind_config_choice("OPT_SLOW_RAM", "slow ram",['0', '256', '512'],'0', (v)=>format_ram(v), t=>parse_ram(t), null, ()=>update_model_from_hardware());
 bind_config_choice("OPT_FAST_RAM", "fast ram",['0', '256', '512','1024', '2048', '8192'],'2048', (v)=>format_ram(v), t=>parse_ram(t), null, ()=>update_model_from_hardware());
+$('#hardware_settings').append("<div id='div_mobo_ram'></div>");
+bind_config_choice("OPT_MOBO_RAM", "motherboard ram",['0', '1024', '2048', '4096', '8192', '16384'],'0', (v)=>format_ram(v), t=>parse_ram(t), '#div_mobo_ram', ()=>update_model_from_hardware());
+$('#div_mobo_ram').append(`<div style="font-size: smaller" class="ml-3 vbk_choice_text">
+Motherboard RAM requires machine-specific Kickstart support, as found in the A3000 and A4000 Kickstarts.
+</div>`);
+bind_config_choice("OPT_Z3_RAM", "Z3 ram",['0', '16384', '32768', '65536', '131072', '262144'],'0', (v)=>format_ram(v), t=>parse_ram(t), '#div_mobo_ram', ()=>update_model_from_hardware());
+$('#div_mobo_ram').append(`<div style="font-size: smaller" class="ml-3 vbk_choice_text">
+Motherboard RAM and Zorro III RAM are only available on the A3000 and A4000.
+</div>`);
+update_mobo_ram_visibility();
 
 $('#hardware_settings').append("<div id='divCPU' style='display:flex;flex-direction:row'></div>");
-bind_config_choice("OPT_CPU_REVISION", "CPU",[0,1,2,4], 0, 
-(v)=>{ return  v==4 ?`fake 030 for Settlers map size 8`:(68000+v*10)},
-(t)=>{
-    let val = t.toString().replace("fake 030 for Settlers map size 8","68030");
-    val = (val-68000)/10;
-    return val==3 ?4: val;
-}, "#divCPU", ()=>update_model_from_hardware());
+bind_config_choice("OPT_CPU_REVISION", "CPU", [0, 1, 2, 3, 4, 5, 6, 7, 8], 0,
+    v => cpu_revision_labels[v] ?? v,
+    t => cpu_revision_values[t] ?? Number(t),
+    "#divCPU", () => update_model_from_hardware());
 
 bind_config_choice("OPT_CPU_OVERCLOCKING", "",[0,2,3,4,5,6,8,12,14], 0, 
 (v)=>{ return Math.round((v==0?1:v)*7.09)+' MHz'},
@@ -3813,6 +4221,11 @@ bind_config_choice("OPT_CPU_OVERCLOCKING", "",[0,2,3,4,5,6,8,12,14], 0,
 $('#hardware_settings').append(`<div style="font-size: smaller" class="ml-3 vbk_choice_text">
 <span>7.09 Mhz</span> is the original speed of a stock A1000 or A500 machine. For effective overclocking be sure to enable fast ram and disable slow ram otherwise the overclocked CPU will get blocked by chipset DMA. CPU speed is proportional to energy consumption.
 </div>`);
+bind_config_choice("OPT_CPU_COPROCESSOR", "FPU", [0, 1, 2], 0,
+    v => fpu_labels[v] ?? v,
+    t => fpu_values[t] ?? Number(t),
+    null, () => update_model_from_hardware());
+update_fpu_setting_ui();
 
 
 
@@ -3951,9 +4364,6 @@ if(document.fullscreenEnabled)
             `<path d="M5.5 0a.5.5 0 0 1 .5.5v4A1.5 1.5 0 0 1 4.5 6h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5zm5 0a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 10 4.5v-4a.5.5 0 0 1 .5-.5zM0 10.5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 6 11.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zm10 1a1.5 1.5 0 0 1 1.5-1.5h4a.5.5 0 0 1 0 1h-4a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4z"/>`:
             svg_fs_on
         );
-        $('#svg_fullscreen').attr("data-original-title",
-            document.fullscreenElement? "exit fullscreen":"fullscreen"
-        );
     });
 
     add_click("button_fullscreen", ()=>{	
@@ -3977,6 +4387,27 @@ add_click("btn_activity_monitor", ()=>{
 add_click("button_settings", function() {
     $('#modal_settings').modal('show');
 });
+
+function show_settings_tab(tab){
+    let amiga = tab == 'amiga';
+    $('#settings_amiga').toggle(amiga);
+    $('#settings_emulator').toggle(!amiga);
+    $('#settings_tab_desc_amiga').toggle(amiga);
+    $('#settings_tab_desc_emulator').toggle(!amiga);
+    $('#sel_settings_amiga').toggleClass('active', amiga);
+    $('#sel_settings_emulator').toggleClass('active', !amiga);
+    save_setting('settings_tab', tab);
+}
+function select_settings_tab(e, tab){
+    e.preventDefault();
+    show_settings_tab(tab);
+    let body = document.querySelector('#modal_settings .modal-body');
+    if(body.getBoundingClientRect().top < 0)
+        body.scrollIntoView();
+}
+document.getElementById('sel_settings_amiga').onclick = (e) => select_settings_tab(e, 'amiga');
+document.getElementById('sel_settings_emulator').onclick = (e) => select_settings_tab(e, 'emulator');
+show_settings_tab(load_setting('settings_tab', 'amiga'));
 
 //------ RetroShell console (modeled after vAmigaNet, touch-enabled)
 
@@ -4443,7 +4874,7 @@ $('.layer').change( function(event) {
 
     $('#modal_settings').on('show.bs.modal', function() 
     {    
-        update_model_from_hardware();
+        sync_settings_from_core();
         for(var dn=0; dn<4; dn++)
         {
             if(wasm_has_disk("df"+dn))
@@ -4624,57 +5055,48 @@ $('.layer').change( function(event) {
         
         global_apptitle = app_name;
 
-        await mount_folder(workspace_path);
         try
         {
-            deleteAllFiles(workspace_path+"/"+app_name);
-            FS.rmdir(workspace_path+"/"+app_name)
-        } catch(e) {console.log(e)}
-
-        try
-        {
-            FS.mkdir(workspace_path+"/"+app_name);
-        } catch(e) {console.log(e)}
-    
-        let thumbnail_json = wasm_save_workspace(workspace_path+"/"+app_name);
-        var thumbnail = JSON.parse(thumbnail_json);
-        var heap_buffer = new Uint8Array(Module.HEAPU8.buffer, thumbnail.address, thumbnail.size);
-            
-        //thumbnail_buffer is only a typed array view therefore slice, which creates a new array with byteposition 0 ...
-        let thumbnail_buffer = heap_buffer.slice(0,thumbnail.size);
-
-        let preview_canvas = document.createElement('canvas');
-        preview_canvas.width = thumbnail.width;  
-        preview_canvas.height = thumbnail.height;
-
-        var preview_ctx = preview_canvas.getContext('2d');  
-
-        image_data=preview_ctx.createImageData(thumbnail.width,thumbnail.height);
-        image_data.data.set(thumbnail_buffer);
-    
-        preview_ctx.putImageData(image_data,
-            0/*TPP*/,/*-yOff*/0, 
-            /*x,y*/ 
-            0/*TPP*/,/*yOff*/0 
-            /* width, height */, 
-            thumbnail.width, thumbnail.height);
-    
-        var dataURL = preview_canvas.toDataURL('image/png');
-        var uint8Array = FromBase64(dataURL.split(',')[1]);
-        FS.createDataFile(workspace_path+"/"+app_name+"/", 'preview.png', uint8Array, true, true);
-
-        if(last_zip_archive != null)
-        {
-            FS.createDataFile(workspace_path+"/"+app_name+"/", last_zip_archive_name, last_zip_archive, true, true);
-        }
-
-        FS.syncfs(false,(error)=>
-            {  
-                $("#modal_take_snapshot").modal('hide');
+            await mount_folder(workspace_path);
+            const workspace_dir = `${workspace_path}/${app_name}`;
+            if (fs_exists(workspace_dir)) {
+                deleteAllFiles(workspace_dir);
+                FS.rmdir(workspace_dir);
             }
-        )
+            FS.mkdir(workspace_dir);
+    
+            const thumbnail = JSON.parse(wasm_save_workspace(workspace_dir));
+            const thumbnail_pixels = new Uint8Array(
+                Module.HEAPU8.buffer,
+                thumbnail.address,
+                thumbnail.size
+            ).slice();
+            const preview_canvas = document.createElement('canvas');
+            preview_canvas.width = thumbnail.width;
+            preview_canvas.height = thumbnail.height;
+            const preview_context = preview_canvas.getContext('2d');
+            if (preview_context === null) {
+                throw new Error("Could not create workspace preview canvas context");
+            }
+            const image_data = preview_context.createImageData(thumbnail.width, thumbnail.height);
+            image_data.data.set(thumbnail_pixels);
+            preview_context.putImageData(image_data, 0, 0);
+            const preview_data = FromBase64(preview_canvas.toDataURL('image/png').split(',')[1]);
+            FS.writeFile(`${workspace_dir}/preview.png`, Uint8Array.from(preview_data));
 
-        
+            if(last_zip_archive != null)
+            {
+                FS.writeFile(`${workspace_dir}/${last_zip_archive_name}`, last_zip_archive);
+            }
+
+            await new Promise((resolve, reject) => {
+                FS.syncfs(false, error => error ? reject(error) : resolve());
+            });
+            $("#modal_take_snapshot").modal('hide');
+        } catch (error) {
+            console.error("Failed to save workspace", error);
+            alert(`Failed to save workspace: ${error.message || error}`);
+        }
         //document.getElementById('canvas').focus();
     });
 
@@ -4821,7 +5243,7 @@ $('.layer').change( function(event) {
         }
     }
 
-    execute_update = async function() 
+    window.execute_update = async function()
     {
         let current_version= await get_settings_cache_value('active_version');
         if(current_version == null)
@@ -4832,7 +5254,7 @@ $('.layer').change( function(event) {
         }
         if(typeof sw_version != 'undefined')
         {
-            set_settings_cache_value('active_version', sw_version.cache_name);        
+            await set_settings_cache_value('active_version', sw_version.cache_name);        
         }
         window.location.reload();
     }
@@ -4910,8 +5332,22 @@ $('.layer').change( function(event) {
             <br>
             <div style="display:flex">
             <select id="version_selector" class="ml-2">`;
+            let deleted_active=false;
             for(c_name of cache_names)
             {
+                //remove empty caches (e.g. evicted by the browser), except the latest which may still be filling
+                if(c_name.includes('@') && c_name != evt.data.cache_name)
+                {
+                    let entries = await (await caches.open(c_name)).keys();
+                    if(entries.length == 0)
+                    {
+                        console.log('deleting empty cache: '+c_name);
+                        await caches.delete(c_name);
+                        if(c_name == current_version)
+                            deleted_active=true;
+                        continue;
+                    }
+                }
                 let name_parts=c_name.split('@');
                 let core_name= name_parts[0];
                 let ui_name= name_parts[1];
@@ -4933,6 +5369,12 @@ $('.layer').change( function(event) {
                         version_selector+=`<option ${selected} value="${c_name}">core ${core_name}, ui ${ui_name}</option>`;
                     }
                 }
+            }
+            if(deleted_active)
+            {
+                await set_settings_cache_value("active_version", evt.data.cache_name);
+                window.location.reload();
+                return;
             }
             version_selector+=
             `</select>
@@ -5002,7 +5444,7 @@ $('.layer').change( function(event) {
                 document.getElementById('activate_version').disabled=
                     (select.options[select.selectedIndex].value == current_version);
             }
-            document.getElementById('remove_version').onclick = function() {
+            document.getElementById('remove_version').onclick = async function() {
                 let select = document.getElementById('version_selector');
                 let cache_name = select.value;
                 if(cache_name == sw_version.cache_name)
@@ -5010,18 +5452,18 @@ $('.layer').change( function(event) {
                     $("#new_version_installed_or_not").text("new version available");
                     $("#activate_or_install").text("install").attr("class","btn btn-success btn-sm px-1 mx-1").show();
                 }
-                caches.delete(cache_name);
                 select.options[select.selectedIndex].remove();
+                await caches.delete(cache_name);
                 if(current_version == cache_name)
                 {//when removing the current active version, activate another installed version
                     if(select.options.length>0)
                     {
                         select.selectedIndex=select.options.length-1;
-                        set_settings_cache_value("active_version",select.options[select.selectedIndex].value); 
+                        await set_settings_cache_value("active_version",select.options[select.selectedIndex].value); 
                     }
                     else
                     {
-                        set_settings_cache_value("active_version",sw_version.cache_name); 
+                        await set_settings_cache_value("active_version",sw_version.cache_name); 
                     }   
                 }
                 if(select.options.length==0)
@@ -5036,9 +5478,9 @@ $('.layer').change( function(event) {
                 }
                 show_browser_storage_info();
             }
-            document.getElementById('activate_version').onclick = function() {
+            document.getElementById('activate_version').onclick = async function() {
                 let cache_name = document.getElementById('version_selector').value; 
-                set_settings_cache_value("active_version",cache_name);
+                await set_settings_cache_value("active_version",cache_name);
                 let core_v = cache_name.split('@')[0];
                 if (core_v < "4.3.6" && 
                     (load_setting("OPT_AGNUS_REVISION")==="AGA"
@@ -5059,7 +5501,7 @@ $('.layer').change( function(event) {
                         let new_version_already_installed=await has_installed_version(sw_version.cache_name); 
                         if(new_version_already_installed)
                         {
-                            set_settings_cache_value("active_version",sw_version.cache_name);
+                            await set_settings_cache_value("active_version",sw_version.cache_name);
                             window.location.reload();
                         }
                         else
@@ -5336,6 +5778,75 @@ $('.layer').change( function(event) {
      setTimeout(function() { $('#modal_roms').modal('show');}, 500);
    }, false);
 
+   let settings_rom_label = function(rom_type, selected_rom){
+        let esc = v => $('<div>').text(v ?? '').html();
+        let info = {};
+        try { info = JSON.parse(wasm_rom_info()); } catch(e) { console.error(e); }
+        let prefix = rom_type == 'rom' ? 'rom' : 'ext';
+        if(info[rom_type == 'rom' ? 'hasRom' : 'hasExt'] != "true")
+            return null;
+        let title = info[`${prefix}Title`];
+        if(!title || title.toLowerCase().indexOf("unknown")>=0)
+            title = rom_restored_from_snapshot ? 'unknown rom' : selected_rom;
+        let details = rom_restored_from_snapshot ?
+            [info[`${prefix}Version`], `restored from ${rom_restored_cause}`] :
+            [info[`${prefix}Version`], info[`${prefix}Released`]];
+        details = details.filter(d => d && d.length > 0).map(esc).join('<br>');
+        return `<span style="white-space:normal;min-width:0;text-align:left">${esc(title)}</span><span style="font-size: x-small;display: inline-block;line-height: 1.2;text-align: left;white-space:nowrap;flex-shrink:0;margin-left:0.4em">${details}</span>`;
+   }
+   fill_settings_rom_choice=async function(rom_type='rom'){
+        let stored_roms=await list_rom_type_entries(rom_type);
+        let selected_rom=local_storage_get(rom_type);
+        let found=!rom_restored_from_snapshot && stored_roms.some(r=>r.id==selected_rom);
+        let menu=$(`#choose_settings_${rom_type}`).empty();
+        menu.append($('<a class="dropdown-item d-flex align-items-center" href="#"></a>').attr('data-choice','empty')
+            .append($('<span></span>').text('empty'))
+            .toggleClass('active', !rom_restored_from_snapshot && !found));
+        for(let rom of stored_roms)
+        {
+            let traits = {};
+            try { traits = wasm_rom_classify(rom.data); } catch(e) { console.error(e); }
+            let known = traits.title && traits.title.toLowerCase().indexOf("unknown")<0;
+            let details = known ? [traits.version, rom.id] : ['unknown rom'];
+            menu.append($('<a class="dropdown-item d-flex align-items-center" href="#"></a>').attr('data-choice',rom.id)
+                .append($('<span></span>').text(known ? traits.title : rom.id))
+                .append($('<span style="font-size: x-small;display: inline-block;line-height: 1.2;margin-left: 0.5em;"></span>')
+                    .html(details.filter(d => d && d.length > 0).map(d => $('<div>').text(d).html()).join('<br>')))
+                .toggleClass('active', found && rom.id==selected_rom));
+        }
+        let label = (found || rom_restored_from_snapshot) ? settings_rom_label(rom_type, selected_rom) : null;
+        let button = $(`#button_settings_${rom_type}`);
+        if(label == null)
+        {
+            button.text(rom_type == 'rom' ? 'no kickstart' : 'no extension');
+        }
+        else
+        {
+            button.html(label);
+        }
+        if(rom_type == 'rom_ext')
+        {
+            button.toggleClass('btn-primary', label != null).toggleClass('btn-secondary', label == null);
+            $('#div_settings_rom_ext').toggle(label != null || stored_roms.length > 0);
+        }
+   }
+
+   for(let rom_type of ['rom', 'rom_ext'])
+   {
+        $(`#choose_settings_${rom_type}`).on('click', 'a', function (e) {
+            e.preventDefault();
+            save_setting(rom_type, $(this).attr('data-choice'));
+            rom_restored_from_snapshot=false;
+            load_roms(true);
+            $("#modal_settings").focus();
+        });
+   }
+
+   $('#modal_settings').on('show.bs.modal', function () {
+     fill_settings_rom_choice('rom');
+     fill_settings_rom_choice('rom_ext');
+   });
+
 
 
    $(`#button_fetch_open_roms > div`).click(function (event) 
@@ -5348,6 +5859,10 @@ $('.layer').change( function(event) {
        else if(choice.includes("emutos"))       
        {
         fetchOpenROMS("emutos");
+       }
+       else if(choice.includes("KSS"))
+       {
+        fetchOpenROMS("kss");
        }
    });
 
@@ -6785,6 +7300,24 @@ async function emit_string(keys_to_emit_array, type_first_key_time=0, release_de
     }
 }
 
+//iPadOS27 bug: after closing a modal whose text input had the soft keyboard open,
+//safari blurs the top area. a full screen fixed layer containing a tiny (invisible)
+//child prevents this. it must be inserted at runtime, when it is already present in
+//the static html, the status bar gets rendered dark gray instead of black.
+//has to be applied after the page is fully loaded 100ms. Otherwise the background-color of the top bar stays gray.
+function iPadOS27TopBlurBugfix()
+{
+    const iPadOS27BugfixID='ipados27_top_blur_bugfix';
+    if(document.getElementById(iPadOS27BugfixID)) return;
+    let anchor = document.createElement('div');
+    anchor.id = iPadOS27BugfixID;
+    anchor.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9999999';
+    let child = document.createElement('div');
+    child.style.cssText = 'position:absolute;right:0;bottom:0;width:1px;height:1px;background:transparent;opacity:0.0';
+    anchor.appendChild(child);
+    document.body.appendChild(anchor);
+}
+
 function hide_all_tooltips()
 {
     //close all open tooltips
@@ -6961,12 +7494,12 @@ const activity_channel_id = {
 };
 function update_activity_monitors()
 {
-    if(typeof dma_channels === "undefined" || typeof _wasm_activity !== "function")
+    if(typeof dma_channels === "undefined")
         return;
     for(id in dma_channels){
         if(dma_channel_history[id]===undefined)
             continue;
-        let value=_wasm_activity(activity_channel_id[id]);
+        let value=Module._wasm_activity(activity_channel_id[id]);
         value = (Math.log(1+19*value) / Math.log(20)) * 100;
         value = value>100 ? 100: Math.round(value);
 
@@ -6995,7 +7528,7 @@ function update_activity_monitors()
                 dma_channel_history[id][20-1][0].style.setProperty("--barval", value);
             }
 
-            value=_wasm_activity(activity_channel_id[id],1);
+            value=Module._wasm_activity(activity_channel_id[id],1);
             value = (Math.log(1+19*value) / Math.log(20)) * 100;
             value = value>100 ? 100: Math.round(value);    
             if(value !== dma_channel_history_values[id][20-1][1])

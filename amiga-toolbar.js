@@ -101,11 +101,11 @@ const MODELS = [
   { value: 'A500+_BOOST', label: 'A500+ 4 MB' },
   { value: 'A500_VANILLA', label: 'A500 1 MB' },
   { value: 'A500_UNEXPANDED', label: 'A500 512 KB (needs Kickstart)' },
-  { value: 'A1200_STOCK', label: 'A1200 (needs Kickstart)' },
+  { value: 'A1200', label: 'A1200 (needs Kickstart)' },
 ];
 function savedModel() {
   const get = (key) => localStorage.getItem('OPT_' + key);
-  if (get('AGNUS_REVISION') === 'AGA') return 'A1200_STOCK';
+  if (get('AGNUS_REVISION') === 'AGA') return 'A1200';
   if (get('CHIP_RAM') === '512') return get('SLOW_RAM') === '0' ? 'A500_UNEXPANDED' : 'A500_VANILLA';
   return 'A500+_BOOST';
 }
