@@ -138,4 +138,5 @@ function scaleVMCanvas() {
     }
 
     $("#canvas").css("top", topPos + 'px');   
+    if (typeof mx_fit_screen === 'function') mx_fit_screen(the_canvas, src_ratio, reserved);
 };

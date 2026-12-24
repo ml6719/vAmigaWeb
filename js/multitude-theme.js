@@ -1,17 +1,25 @@
 /**
- * The Multitude: reserves space for the permanent left sidebar - now the
- * real shared toolbar built by amiga-toolbar.js, formerly a CSS reskin of
- * vAmigaWeb's own #navbar (see multitude-theme.css and the README's
- * "Architecture rule" section). scaleVMCanvas() in vAmiga_canvas.js calls
- * this exactly like it already calls memview_reserved_width() for the
- * docked memory-view panel - same pattern, just for our sidebar instead.
- * Unaffected by which element occupies that space, so this still works
- * unchanged after the navbar -> shared-toolbar swap.
+ * The Multitude: fit vAmigaWeb's fixed-position canvas into the monitor area
+ * above the computer case (the shared toolbar, see toolbar.css). Called at
+ * the end of scaleVMCanvas() in vAmiga_canvas.js.
  */
-const MX_SIDEBAR_WIDTH = 220;
-
-function mx_sidebar_reserved_width() {
-    return window.matchMedia('(min-width: 700px)').matches ? MX_SIDEBAR_WIDTH : 0;
+function mx_fit_screen(canvas, ratio, reservedRight) {
+    const wide = window.matchMedia('(min-width: 700px)').matches;
+    ratio /= window.TPP ?? (typeof TPP === "number" ? TPP : 1); // vAmiga counts TPP texels per pixel across
+    const bezel = wide ? 32 : 16;
+    const deck = wide ? (document.getElementById('toolbar')?.offsetHeight ?? 0) + 10 : 0;
+    const keys = document.getElementById('virtual_keyboard');
+    const keysHeight = keys && getComputedStyle(keys).display !== 'none' ? keys.offsetHeight : 0;
+    document.documentElement.style.setProperty('--mx-deck', deck + 'px');
+    const areaW = window.innerWidth - reservedRight - bezel * 2;
+    const areaH = window.innerHeight - deck - keysHeight - bezel * 2;
+    const width = Math.max(0, Math.min(areaW, areaH * ratio));
+    const height = width / ratio;
+    Object.assign(canvas.style, {
+        width: width + 'px', height: height + 'px', margin: '0', right: 'auto',
+        left: bezel + (areaW - width) / 2 + 'px',
+        top: bezel + (areaH - height) / 2 + 'px',
+    });
 }
 
 window.addEventListener('resize', function () {

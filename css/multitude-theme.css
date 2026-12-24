@@ -24,26 +24,30 @@
 
 #toolbar .mx-advanced:not([hidden]) {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
+  flex-basis: 100%;
 }
 
+/* vAmigaWeb's <body> isn't the flex column toolbar.css expects, so the case is
+   pinned to the bottom and the screen is fitted above it (mx_fit_screen). */
+body.mx-desk, body.mx-desk #div_canvas { background-color: transparent; }
 @media (min-width: 700px) {
-  /* vAmigaWeb's <body> isn't the flex row toolbar.css expects, so an in-flow
-     sidebar pushes the emulator down and can scroll away. Pin it instead. */
   #toolbar {
     position: fixed;
-    inset: 0 auto 0 0;
-    height: auto;
+    inset: auto 0 10px 0;
   }
-
-
-  /* The on-screen keyboard is position:fixed + width:100% (see vAmiga.css)
-     - same left-edge overlap problem the canvas had, same fix: reserve the
-     sidebar's width. Unrelated to which element occupies that space, so
-     unaffected by the navbar -> shared-toolbar swap above. */
   #virtual_keyboard {
-    left: 220px;
-    width: calc(100% - 220px);
+    bottom: var(--mx-deck, 0);
   }
 }
+
+/* vAmiga.css styles its selects for a dark navbar. */
+#toolbar select.custom-select {
+  color: var(--mx-cap-ink) !important;
+  background: var(--mx-cap) !important;
+  width: auto;
+}
+#toolbar select.custom-select { width: 130px !important; }
+#toolbar .mx-select-label { color: inherit; }

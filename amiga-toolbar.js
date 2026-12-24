@@ -204,6 +204,9 @@ function init() {
     });
   }
 
+  // The case changes height (Advanced, window width) - refit the screen.
+  new ResizeObserver(() => window.scaleVMCanvas?.()).observe(toolbarEl);
+
   relocateWithLabel('port1', 'Port 1', dom.statusEl);
   relocateWithLabel('port2', 'Port 2', dom.statusEl);
 
