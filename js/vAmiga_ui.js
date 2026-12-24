@@ -506,7 +506,8 @@ function message_handler_queue_worker(msg, data, data2)
             else if(false == await load_roms(true))
             {
                 get_parameter_link(); //just make sure the parameters are set
-                if(call_param_openROMS==true)
+                // The Multitude: boot straight into AROS rather than asking
+                if(call_param_openROMS==true || call_param_dialog_on_missing_roms == null)
                 {
                     await fetchOpenROMS();        
                 }

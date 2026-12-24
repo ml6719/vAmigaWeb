@@ -22,7 +22,22 @@
   padding: 0 4px 2px;
 }
 
+#toolbar .mx-advanced:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 @media (min-width: 700px) {
+  /* vAmigaWeb's <body> isn't the flex row toolbar.css expects, so an in-flow
+     sidebar pushes the emulator down and can scroll away. Pin it instead. */
+  #toolbar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    height: auto;
+  }
+
+
   /* The on-screen keyboard is position:fixed + width:100% (see vAmiga.css)
      - same left-edge overlap problem the canvas had, same fix: reserve the
      sidebar's width. Unrelated to which element occupies that space, so

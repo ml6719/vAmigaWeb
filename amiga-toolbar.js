@@ -27,7 +27,34 @@
  * unaffected by which DOM occupies that space. Layering the shared
  * module's own watchCanvasSize() on top would just fight it.
  */
-import { buildToolbarDom } from './toolbar-dom.js';
+import { buildToolbarDom, saveLastDisk, loadLastDisk, forgetLastDisk } from './toolbar-dom.js';
+
+// Reset keeps df0 loaded; this covers page reloads. vAmigaWeb funnels every
+// insert through the global wasm_loadfile (assigned once its runtime is up).
+const DISK_NAME = /\.(adf|adz|dms|exe|hdf|hdz|st)$/i;
+function whenever(test, run, tries = 200) {
+  if (test()) run();
+  else if (tries) setTimeout(() => whenever(test, run, tries - 1), 150);
+}
+function keepLastDisk() {
+  const load = window.wasm_loadfile;
+  const eject = window.wasm_eject_disk;
+  window.wasm_loadfile = (name, data, drive = 0) => {
+    if (drive === 0 && DISK_NAME.test(name)) saveLastDisk('amiga', name, data);
+    return load(name, data, drive);
+  };
+  window.wasm_eject_disk = (drive) => {
+    if (drive === 'df0') forgetLastDisk('amiga');
+    return eject(drive);
+  };
+  const romReady = () => JSON.parse(window.wasm_rom_info()).hasRom === 'true';
+  whenever(romReady, async () => {
+    const last = await loadLastDisk('amiga');
+    // the extension ROM (AROS) arrives just after the main one
+    if (last) setTimeout(() => { load(last.name, last.data, 0); window.wasm_reset(); }, 1500);
+  });
+}
+whenever(() => typeof window.wasm_loadfile === 'function' && typeof window.wasm_eject_disk === 'function', keepLastDisk);
 
 // Most of vAmigaWeb's own toolbar buttons are wired via its own add_click()
 // helper (js/vAmiga_ui.js), which binds to the 'pointerup' event, NOT
@@ -86,10 +113,12 @@ function init() {
     // vAmigaWeb's own "+" Actions button - see toolbar-dom.js's own comment
     // on extraActions, written with exactly this machine in mind. Browser
     // = the snapshot/workspace browser, RetroShell = the debug console.
-    extraActions: ['Browser', 'Actions', 'Memory', 'RetroShell'],
+    extraActions: ['Advanced', 'Browser', 'Actions', 'Memory', 'RetroShell'],
   });
 
-  dom.resetBtn.addEventListener('click', proxyClick('button_reset'));
+  // Reset at once like every other machine: press the confirm button inside
+  // vAmigaWeb's "are you sure?" dialog without opening it.
+  dom.resetBtn.addEventListener('click', proxyClick('button_reset_confirmed'));
   dom.snapshotBtn.addEventListener('click', proxyClick('button_take_snapshot'));
   dom.settingsBtn.addEventListener('click', proxyClick('button_settings'));
   dom.activityBtn.addEventListener('click', proxyClick('btn_activity_monitor'));
@@ -177,6 +206,26 @@ function init() {
 
   relocateWithLabel('port1', 'Port 1', dom.statusEl);
   relocateWithLabel('port2', 'Port 2', dom.statusEl);
+
+  // Amiga-only extras live behind one button so the rest matches other machines.
+  const advanced = document.createElement('div');
+  advanced.className = 'mx-advanced';
+  advanced.hidden = true;
+  advanced.append(
+    dom.snapshotBtn,
+    dom.extraButtons['Browser'],
+    dom.extraButtons['Actions'],
+    dom.extraButtons['Memory'],
+    dom.activityBtn,
+    dom.extraButtons['RetroShell'],
+  );
+  const advancedBtn = dom.extraButtons['Advanced'];
+  advancedBtn.textContent = 'Advanced ▸';
+  advancedBtn.addEventListener('click', () => {
+    advanced.hidden = !advanced.hidden;
+    advancedBtn.textContent = advanced.hidden ? 'Advanced ▸' : 'Advanced ▾';
+  });
+  dom.statusEl.before(dom.settingsBtn, advancedBtn, advanced);
 }
 
 if (document.readyState === 'loading') {

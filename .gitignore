@@ -2,7 +2,6 @@
 #*.bin
 build
 b
-index.html
 vAmiga.js
 vAmiga.ww.js
 vAmiga.wasm
