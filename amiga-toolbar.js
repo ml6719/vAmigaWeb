@@ -96,6 +96,20 @@ function relocateWithLabel(selectId, labelText, statusEl) {
   statusEl.insertAdjacentElement('beforebegin', wrapper);
 }
 
+// vAmigaWeb's own model presets (Settings > model), offered in the toolbar.
+const MODELS = [
+  { value: 'A500+_BOOST', label: 'A500+ 4 MB' },
+  { value: 'A500_VANILLA', label: 'A500 1 MB' },
+  { value: 'A500_UNEXPANDED', label: 'A500 512 KB (needs Kickstart)' },
+  { value: 'A1200_STOCK', label: 'A1200 (needs Kickstart)' },
+];
+function savedModel() {
+  const get = (key) => localStorage.getItem('OPT_' + key);
+  if (get('AGNUS_REVISION') === 'AGA') return 'A1200_STOCK';
+  if (get('CHIP_RAM') === '512') return get('SLOW_RAM') === '0' ? 'A500_UNEXPANDED' : 'A500_VANILLA';
+  return 'A500+_BOOST';
+}
+
 function init() {
   const hamburger = document.createElement('button');
   hamburger.id = 'hamburger';
@@ -105,6 +119,8 @@ function init() {
   document.body.prepend(hamburger);
 
   const dom = buildToolbarDom(toolbarEl, hamburger, {
+    models: MODELS,
+    defaultModel: savedModel(),
     hasKeyboard: true,
     hasPause: true,
     hasSnapshot: true,
@@ -122,6 +138,11 @@ function init() {
   dom.snapshotBtn.addEventListener('click', proxyClick('button_take_snapshot'));
   dom.settingsBtn.addEventListener('click', proxyClick('button_settings'));
   dom.activityBtn.addEventListener('click', proxyClick('btn_activity_monitor'));
+  dom.modelSelect.addEventListener('change', () => {
+    document.querySelector('#choose_OPT_AMIGA_MODEL a[data-model="' + dom.modelSelect.value + '"]')?.click();
+    dom.modelSelect.value = savedModel(); // vAmiga refuses models its current ROM cannot run
+    proxyClick('button_reset_confirmed')();
+  });
   dom.keyboardBtn.addEventListener('click', proxyClick('button_keyboard'));
   dom.fullscreenBtn.addEventListener('click', proxyClick('button_fullscreen'));
   // The "file slot" drop zone is both a drag-drop target and (per its own

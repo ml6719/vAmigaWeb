@@ -43,6 +43,23 @@ body.mx-desk, body.mx-desk #div_canvas { background-color: transparent; }
   }
 }
 
+@media (min-width: 700px) {
+  body.mx-keys #toolbar {
+    inset: 10px auto auto 10px;
+    width: 180px;
+    max-height: calc(100% - 20px);
+    overflow-y: auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  body.mx-keys #toolbar .mx-field { flex-wrap: wrap; }
+  body.mx-keys #toolbar .mx-volume { min-width: 0; }
+  body.mx-keys #virtual_keyboard { left: 200px; width: calc(100% - 200px); }
+  body.mx-keys #vbk_scroll_area { zoom: 0.72; }
+  body.mx-keys #toolbar .mx-brand { flex-wrap: wrap; flex-basis: auto; }
+}
+
 /* vAmiga.css styles its selects for a dark navbar. */
 #toolbar select.custom-select {
   color: var(--mx-cap-ink) !important;
