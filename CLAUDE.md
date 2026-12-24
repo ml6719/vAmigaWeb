@@ -153,14 +153,70 @@ later (not built yet). Key layout notes worth remembering when that work starts:
 - [x] **Verified genuinely running**: ROM load, CRC match, audio pipeline, and real CPU
       cycle advancement all confirmed via the live WASM instance's own console/API: real
       emulation, not just a successful compile.
-- [ ] **Not yet integrated into this project's site**: no toolbar/shell wiring into
-      `build-site.mjs`/`site/`, no `.gitignore` prebuilt-exception entry (like
-      `site/atari-st`/`site/c64`), no entry on the landing page. This machine's shell
-      (`shell.html`) is Bootstrap-based with its own extensive settings UI, not this
-      project's shared `mx-` toolbar convention — integration will need a decision on
-      whether to keep vAmigaWeb's own shell as-is (fastest, most feature-complete) or adapt
-      it toward the shared convention (more consistent with the other 5 machines, more
-      work). Not decided yet.
+- [x] **Site-integrated**: `index.html` (the repo root, not `shell.html`) is the served
+      shell, wired into `build-site.mjs`'s standalone-machine sync and committed as a
+      prebuilt exception (`site/amiga`), same convention as Atari ST/C64. Mobile sidebar
+      layout fixed, and the ROM-picker modal now auto-installs AROS instead of blocking on
+      it every visit (see `js/multitude-theme.js`'s IIFE at the bottom).
+- [x] **Migrated to the real shared toolbar module** (`buildToolbarDom()`, same as every
+      other machine) via an adapter, not a rewrite — `amiga-toolbar.js`. Superseded the
+      earlier CSS-only reskin (`css/multitude-theme.css` used to restyle vAmigaWeb's own
+      `#navbar` directly; now it just hides it). vAmigaWeb's original controls stay in the
+      DOM, hidden (`display:none` - every jQuery binding still attaches normally); the
+      *visible* UI is the shared skeleton, each new button forwarding to its hidden
+      original. `hasPause`/`hasSnapshot`/`hasSettings`/`hasActivityMonitor`/`extraActions`
+      (added to `toolbar-dom.js` earlier for exactly this kind of future need) map onto
+      Reset/Pause/Snapshot/Settings/Activity/Browser/Actions/Memory/RetroShell directly.
+      `#port1`/`#port2` (real `<select>`s, 5 real options each) are relocated - moved, not
+      proxied - into the new sidebar rather than recreated, since their option set doesn't
+      fit the shared skeleton's generic 3-option dropdown and moving a live DOM node keeps
+      its listeners for free. Volume is a two-way value bridge to the real `#volume-slider`
+      (relocating it was possible but it lives inside the Settings modal's markup, and
+      pulling a node out of a Bootstrap modal's body seemed like unnecessary risk for a
+      slider).
+
+      **Two real bugs found building this, worth reading before touching this file
+      again**: (1) most of vAmigaWeb's toolbar buttons are wired through its own
+      `add_click()` helper (`js/vAmiga_ui.js`), which binds `pointerup`, **not** `click` -
+      confirmed by reading the helper's source. A plain `el.click()` proxy call dispatches
+      only a synthetic `click` event, so it silently did nothing for Reset/Pause/Settings/
+      Activity/Keyboard/Fullscreen/Memory/RetroShell/Actions/Load - ten of eleven proxied
+      buttons - while *appearing* to work in a naive test (attaching a throwaway `click`
+      listener to the same element and seeing it fire proves the synthetic event arrived,
+      not that vAmigaWeb's real handler did). Only `button_snapshots` genuinely needs
+      `click` (a Bootstrap `data-toggle="modal"` trigger). Fixed by dispatching a full
+      pointerdown → pointerup → click sequence - what a real tap actually produces -
+      satisfying both binding styles without needing to know which one a given button
+      uses. (2) the shared skeleton's volume slider is 0-100; vAmigaWeb's real one is 0-1
+      (confirmed: `min=0 max=1 step=0.01`) - every value crossing the bridge needs
+      `/100`/`*100`, and vAmigaWeb sets the real slider's actual startup volume *after*
+      boot via a direct `.value =` assignment with no dispatched event at all, so the
+      initial sync needs a brief settling poll (same "poll briefly after boot" pattern as
+      this project's other post-boot polls, e.g. `toolbar-dom.js`'s `watchCanvasSize()`),
+      not a one-shot read at init.
+
+      Canvas sizing deliberately untouched: vAmigaWeb's own `scaleVMCanvas()`
+      (`vAmiga_canvas.js`) + `mx_sidebar_reserved_width()` (`multitude-theme.js`) already
+      correctly reserve the sidebar's width via a `matchMedia` width check, not by
+      measuring the sidebar element - unaffected by which DOM occupies that space, so
+      layering the shared module's own `watchCanvasSize()` on top would just fight it.
+      Verified end-to-end live (not just "it compiled"): Reset opens the real confirmation
+      modal, Settings/Actions/Memory/RetroShell/Browser open their real modals, Keyboard
+      toggles the real `#virtual_keyboard` panel, the relocated Port 1/2 selects reach
+      vAmigaWeb's own `change` handling, and the volume slider two-way-syncs correctly in
+      both directions including the boot-time settling case.
+- [x] **Build fully decoupled from the shell** (see the README's "Architecture rule"
+      section) — `CMakeLists.txt` no longer passes `--shell-file=../shell.html` and no
+      longer sets `CMAKE_EXECUTABLE_SUFFIX` to `.html`; the link step now emits plain
+      `vAmiga.js`/`vAmiga.wasm` only. `index.html` was already a complete, self-sufficient
+      static file (it already had its own `var Module = {...}` and a plain
+      `<script src=vAmiga.js async>` tag, inherited from the last real `--shell-file`
+      build) — confirmed a real rebuild after this change produces **byte-identical**
+      `vAmiga.js`/`.wasm` output (verified via `diff`), since `--shell-file` only ever
+      controlled HTML generation, never the compiled JS/WASM glue. So this was a
+      zero-risk, purely mechanical fix: menu/theme edits now need zero rebuild, matching
+      Atari ST/C64. `shell.html` is no longer read by the build at all — left in place
+      with a comment marking it dead, only as a structural reference.
 - [ ] On-screen virtual keyboard not built (real keyboard passthrough may already work via
       vAmigaWeb's own input handling — not yet checked).
 - [ ] No visual confirmation of actual pixels rendering (blocked by the sandboxed test
