@@ -66,5 +66,5 @@ body.mx-desk, body.mx-desk #div_canvas { background-color: transparent; }
   background: var(--mx-cap) !important;
   width: auto;
 }
-#toolbar select.custom-select { width: 130px !important; }
+#toolbar select.custom-select { width: 190px !important; } /* fits "cursor keys" */
 #toolbar .mx-select-label { color: inherit; }
